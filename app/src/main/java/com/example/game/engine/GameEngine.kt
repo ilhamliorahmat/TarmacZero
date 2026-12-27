@@ -93,8 +93,10 @@ class GameEngine(context: Context) {
     private var isLanRace: Boolean = false
     private var isLanHost: Boolean = false
     private var racePhase: RacePhase = RacePhase.IDLE
-    private var countdownRemainingMs: Long = 0L
-    private var totalRaceElapsedMs: Long = 0L
+    private var countdownRemainingSec: Double = 0.0
+    private var totalRaceElapsedSec: Double = 0.0
+    private var lastRenderAlpha: Float = 1f
+    private var lastRenderTimestampNs: Long = 0L
     private var creditsEarnedThisRace: Int = 0
     private var resultRecorded: Boolean = false
     private var menuTimeSec: Float = 0f
@@ -230,8 +232,8 @@ class GameEngine(context: Context) {
             }
 
             racePhase = RacePhase.COUNTDOWN
-            countdownRemainingMs = 3000L
-            totalRaceElapsedMs = 0L
+            countdownRemainingSec = 3.0
+            totalRaceElapsedSec = 0.0
             creditsEarnedThisRace = 0
             resultRecorded = false
         }
@@ -286,8 +288,8 @@ class GameEngine(context: Context) {
             }
 
             racePhase = RacePhase.COUNTDOWN
-            countdownRemainingMs = startPacket.countdownMs.toLong().coerceIn(2000L, 4000L)
-            totalRaceElapsedMs = 0L
+            countdownRemainingSec = startPacket.countdownMs.toDouble().coerceIn(2000.0, 4000.0) / 1000.0
+            totalRaceElapsedSec = 0.0
             creditsEarnedThisRace = 0
             resultRecorded = false
         }
@@ -435,22 +437,29 @@ class GameEngine(context: Context) {
 
             while (isActive) {
                 val nowNs = System.nanoTime()
-                val elapsedNs = (nowNs - lastTimeNs).coerceIn(0L, 100_000_000L)
+                val elapsedNs = (nowNs - lastTimeNs).coerceIn(0L, 66_666_668L)
                 lastTimeNs = nowNs
                 accumulatorNs += elapsedNs
 
-                while (accumulatorNs >= fixedStepNanos) {
+                var steps = 0
+                while (accumulatorNs >= fixedStepNanos && steps < 4) {
                     stepSimulation(fixedDt)
                     accumulatorNs -= fixedStepNanos
+                    steps++
+                }
+                if (steps >= 4) {
+                    accumulatorNs = accumulatorNs.coerceAtMost(fixedStepNanos)
                 }
 
+                lastRenderAlpha = (accumulatorNs.toDouble() / fixedStepNanos.toDouble()).toFloat().coerceIn(0f, 1f)
+                lastRenderTimestampNs = System.nanoTime()
                 publishRenderSnapshot()
                 hudCounter++
-                if (hudCounter >= 2) { // ~30 Hz HUD update
+                if (hudCounter >= 3) { // ~30 Hz HUD update
                     hudCounter = 0
                     publishHudSnapshot()
                 }
-                delay(12L)
+                delay(8L)
             }
         }
     }
@@ -472,17 +481,19 @@ class GameEngine(context: Context) {
             if (frozenByPause) return
 
             if (racePhase == RacePhase.COUNTDOWN) {
-                countdownRemainingMs -= (dt * 1000f).toLong()
-                if (countdownRemainingMs <= 0L) {
-                    countdownRemainingMs = 0L
+                countdownRemainingSec -= dt.toDouble()
+                if (countdownRemainingSec <= 0.0) {
+                    countdownRemainingSec = 0.0
                     racePhase = RacePhase.RACING
                 }
             }
 
             val allowMovement = racePhase == RacePhase.RACING || racePhase == RacePhase.FINISHED
-            if (racePhase == RacePhase.RACING) {
-                totalRaceElapsedMs += (dt * 1000f).toLong()
+            val anyCarStillRacing = activeCars.any { it.remoteConnected && !it.finished }
+            if (racePhase == RacePhase.RACING || (racePhase == RacePhase.FINISHED && anyCarStillRacing)) {
+                totalRaceElapsedSec += dt.toDouble()
             }
+            val totalRaceMsNow = (totalRaceElapsedSec * 1000.0).toLong()
 
             val localCar = activeCars.firstOrNull { it.isLocalPlayer }
             for (car in activeCars) {
@@ -504,7 +515,7 @@ class GameEngine(context: Context) {
                     input = input,
                     track = activeTrack,
                     dt = dt,
-                    totalRaceMs = totalRaceElapsedMs,
+                    totalRaceMs = totalRaceMsNow,
                     targetLaps = activeTrack.trackId.laps,
                     allowMovement = allowMovement
                 )
@@ -515,7 +526,7 @@ class GameEngine(context: Context) {
             if (localCar != null && localCar.finished && !resultRecorded) {
                 resultRecorded = true
                 racePhase = RacePhase.FINISHED
-                val sorted = activeCars.sortedByDescending { it.raceProgress }
+                val sorted = sortRaceStandings(activeCars.filter { it.remoteConnected })
                 val place = (sorted.indexOfFirst { it.id == localCar.id } + 1).coerceAtLeast(1)
                 creditsEarnedThisRace = activeTrack.trackId.rewardForPlace(place)
                 finishToRecord = Triple(activeTrack.trackId, place, localCar.bestLapMs to creditsEarnedThisRace)
@@ -527,6 +538,19 @@ class GameEngine(context: Context) {
                 repository.recordRaceResult(trackId, place, lapAndReward.first, lapAndReward.second)
             }
         }
+    }
+
+    private fun sortRaceStandings(cars: List<CarPhysicsState>): List<CarPhysicsState> {
+        return cars.sortedWith(
+            Comparator { a, b ->
+                when {
+                    a.finished && b.finished -> a.finishTimeMs.compareTo(b.finishTimeMs)
+                    a.finished -> -1
+                    b.finished -> 1
+                    else -> b.raceProgress.compareTo(a.raceProgress)
+                }
+            }
+        )
     }
 
     private fun publishRenderSnapshot() {
@@ -558,7 +582,14 @@ class GameEngine(context: Context) {
                     isLocalPlayer = c.isLocalPlayer,
                     isRemote = c.isRemote,
                     lap = c.lap,
-                    raceProgress = c.raceProgress
+                    raceProgress = c.raceProgress,
+                    prevX = c.prevX,
+                    prevY = c.prevY,
+                    prevZ = c.prevZ,
+                    prevHeadingYaw = c.prevHeadingYaw,
+                    prevPitch = c.prevPitch,
+                    prevRoll = c.prevRoll,
+                    prevWheelSpin = c.prevWheelSpin
                 )
             }
         }
@@ -571,7 +602,9 @@ class GameEngine(context: Context) {
                 garageYawDeg = _garageYawDeg.value,
                 garageBodyColorArgb = p.bodyColorArgb,
                 garageAccentColorArgb = p.accentColorArgb,
-                menuTimeSec = menuTimeSec
+                menuTimeSec = menuTimeSec,
+                interpAlpha = lastRenderAlpha,
+                snapshotTimeNanos = lastRenderTimestampNs
             )
         )
     }
@@ -579,8 +612,10 @@ class GameEngine(context: Context) {
     private fun publishHudSnapshot() {
         val snap = synchronized(simLock) {
             val local = activeCars.firstOrNull { it.isLocalPlayer }
-            val sorted = activeCars.filter { it.remoteConnected }.sortedByDescending { it.raceProgress }
+            val sorted = sortRaceStandings(activeCars.filter { it.remoteConnected })
             val pos = if (local != null) (sorted.indexOfFirst { it.id == local.id } + 1).coerceAtLeast(1) else 1
+            val totalRaceMsNow = (totalRaceElapsedSec * 1000.0).toLong()
+            val countdownDisplay = if (countdownRemainingSec <= 0.0) 0 else kotlin.math.ceil(countdownRemainingSec).toInt().coerceIn(0, 3)
             val minimapDots = sorted.map { car ->
                 val (nx, nz) = activeTrack.normalizeWorldToMinimap(car.x, car.z)
                 MinimapCarDot(
@@ -601,7 +636,7 @@ class GameEngine(context: Context) {
                         isLocalPlayer = car.isLocalPlayer,
                         isAi = car.isAi,
                         finished = car.finished,
-                        totalTimeMs = if (car.finished) car.finishTimeMs else totalRaceElapsedMs,
+                        totalTimeMs = if (car.finished) car.finishTimeMs else totalRaceMsNow,
                         bestLapMs = car.bestLapMs
                     )
                 }
@@ -612,7 +647,7 @@ class GameEngine(context: Context) {
                 phase = racePhase,
                 trackId = activeTrack.trackId,
                 isLanRace = isLanRace,
-                countdownValue = ((countdownRemainingMs + 999L) / 1000L).toInt().coerceIn(0, 3),
+                countdownValue = countdownDisplay,
                 speedKmh = ((local?.speedMps() ?: 0f) * 3.6f).toInt(),
                 maxSpeedKmh = ((local?.tuning?.maxForwardSpeedMps ?: 45f) * 3.6f).toInt(),
                 lap = local?.lap ?: 1,
@@ -621,7 +656,7 @@ class GameEngine(context: Context) {
                 totalCars = sorted.size.coerceAtLeast(1),
                 currentLapMs = local?.currentLapElapsedMs ?: 0L,
                 bestLapMs = local?.bestLapMs,
-                totalRaceMs = totalRaceElapsedMs,
+                totalRaceMs = if (local != null && local.finished) local.finishTimeMs else totalRaceMsNow,
                 wrongWay = local?.wrongWay ?: false,
                 drifting = local?.drifting ?: false,
                 inputMode = inputManager.inputMode.value,

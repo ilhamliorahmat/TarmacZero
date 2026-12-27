@@ -121,4 +121,73 @@ class TarmacZeroCoreTest {
         assertTrue(maxed.accelerationMps2 > base.accelerationMps2)
         assertTrue(maxed.brakeDecelMps2 > base.brakeDecelMps2)
     }
+
+    @Test
+    fun countdownAndFinishedCars_neverReverse() {
+        val track = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
+        val car = com.example.game.physics.CarPhysicsState(
+            id = 0, name = "Test", bodyColorArgb = 0, accentColorArgb = 0,
+            isLocalPlayer = true, isAi = false, isRemote = false,
+            tuning = VehicleTuning.fromUpgrades(UpgradeLevels())
+        )
+        car.resetOnGrid(track, 0)
+        val startX = car.x
+        val startZ = car.z
+
+        // Countdown ticks (allowMovement = false): car stays completely still
+        repeat(180) {
+            com.example.game.physics.VehiclePhysics.step(
+                car, com.example.game.model.ControlInput(throttle = 1f, brake = 1f),
+                track, 1f / 60f, 0L, 3, allowMovement = false
+            )
+        }
+        assertEquals(startX, car.x, 0.001f)
+        assertEquals(startZ, car.z, 0.001f)
+        assertEquals(0f, car.signedSpeed, 0.001f)
+
+        // Post-finish cooldown: car decelerates smoothly to 0 and never enters reverse
+        car.finished = true
+        car.vx = kotlin.math.sin(car.headingYaw) * 25f
+        car.vz = kotlin.math.cos(car.headingYaw) * 25f
+        repeat(240) {
+            com.example.game.physics.VehiclePhysics.step(
+                car, com.example.game.model.ControlInput(brake = 1f),
+                track, 1f / 60f, 60_000L, 3, allowMovement = true
+            )
+            assertTrue("Finished car must never reverse, got ${car.signedSpeed}", car.signedSpeed >= 0f)
+        }
+        assertEquals(0f, car.signedSpeed, 0.001f)
+    }
+
+    @Test
+    fun lapTimer_doesNotDriftOver60HzTicks() {
+        val track = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
+        val car = com.example.game.physics.CarPhysicsState(
+            id = 0, name = "Timer", bodyColorArgb = 0, accentColorArgb = 0,
+            isLocalPlayer = true, isAi = false, isRemote = false,
+            tuning = VehicleTuning.fromUpgrades(UpgradeLevels())
+        )
+        car.resetOnGrid(track, 0)
+        // Exactly 600 ticks at 1/60s = 10.000 seconds (old integer truncation gave 9.600s!)
+        repeat(600) {
+            com.example.game.physics.VehiclePhysics.step(
+                car, com.example.game.model.ControlInput(),
+                track, 1f / 60f, 10_000L, 3, allowMovement = true
+            )
+        }
+        assertTrue("Expected ~10000ms, got ${car.currentLapElapsedMs}", car.currentLapElapsedMs in 9990L..10010L)
+    }
+
+    @Test
+    fun groundHeightInterpolated_staysWithinNeighborBounds() {
+        val ridge = TrackGenerator.buildTrack(TrackId.RIDGE_SWITCHBACK)
+        val s0 = ridge.sampleAt(20)
+        val s1 = ridge.sampleAt(21)
+        val midX = (s0.position.x + s1.position.x) * 0.5f
+        val midZ = (s0.position.z + s1.position.z) * 0.5f
+        val h = TrackGenerator.groundHeightInterpolated(ridge, midX, midZ, 20)
+        val minY = minOf(s0.position.y, s1.position.y) - 0.01f
+        val maxY = maxOf(s0.position.y, s1.position.y) + 0.01f
+        assertTrue("Interpolated height $h outside [$minY, $maxY]", h in minY..maxY)
+    }
 }

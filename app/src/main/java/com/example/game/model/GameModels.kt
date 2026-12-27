@@ -184,7 +184,14 @@ data class CarRenderState(
     val isLocalPlayer: Boolean,
     val isRemote: Boolean,
     val lap: Int,
-    val raceProgress: Float
+    val raceProgress: Float,
+    val prevX: Float = x,
+    val prevY: Float = y,
+    val prevZ: Float = z,
+    val prevHeadingYaw: Float = headingYaw,
+    val prevPitch: Float = pitch,
+    val prevRoll: Float = roll,
+    val prevWheelSpin: Float = wheelSpin
 )
 
 data class RenderSnapshot(
@@ -195,7 +202,9 @@ data class RenderSnapshot(
     val garageYawDeg: Float = 28f,
     val garageBodyColorArgb: Int = CarPalettes.bodyColors.first().argb,
     val garageAccentColorArgb: Int = CarPalettes.accentColors.first().argb,
-    val menuTimeSec: Float = 0f
+    val menuTimeSec: Float = 0f,
+    val interpAlpha: Float = 1f,
+    val snapshotTimeNanos: Long = 0L
 )
 
 data class RaceResultEntry(

@@ -162,6 +162,20 @@ object TrackGenerator {
      */
     fun groundHeightAt(sample: TrackSample): Float = sample.position.y
 
+    fun groundHeightInterpolated(track: TrackDefinition, x: Float, z: Float, sampleIndex: Int): Float {
+        val curr = track.sampleAt(sampleIndex)
+        val dx = x - curr.position.x
+        val dz = z - curr.position.z
+        val along = dx * curr.forward.x + dz * curr.forward.z
+        val neighbor = if (along >= 0f) track.sampleAt(sampleIndex + 1) else track.sampleAt(sampleIndex - 1)
+        val segDx = neighbor.position.x - curr.position.x
+        val segDz = neighbor.position.z - curr.position.z
+        val segLenSq = segDx * segDx + segDz * segDz
+        if (segLenSq < 1e-4f) return curr.position.y
+        val t = ((dx * segDx + dz * segDz) / segLenSq).coerceIn(0f, 1f)
+        return curr.position.y + (neighbor.position.y - curr.position.y) * t
+    }
+
     fun slopePitchAt(sample: TrackSample, headingYaw: Float): Float {
         val carFx = kotlin.math.sin(headingYaw)
         val carFz = kotlin.math.cos(headingYaw)

@@ -60,25 +60,33 @@ class CarPhysicsState(
     var x: Float = 0f
     var y: Float = 0f
     var z: Float = 0f
+    var prevX: Float = 0f
+    var prevY: Float = 0f
+    var prevZ: Float = 0f
     var vx: Float = 0f
     var vz: Float = 0f
     var headingYaw: Float = 0f
+    var prevHeadingYaw: Float = 0f
     var pitch: Float = 0f
+    var prevPitch: Float = 0f
     var roll: Float = 0f
+    var prevRoll: Float = 0f
     var wheelSteer: Float = 0f
     var wheelSpin: Float = 0f
+    var prevWheelSpin: Float = 0f
     var signedSpeed: Float = 0f
     var braking: Boolean = false
     var drifting: Boolean = false
     var wrongWay: Boolean = false
 
-    // Progress & timing
+    // Progress & timing (Double seconds avoids 60 Hz truncation drift)
     var sampleIndex: Int = 0
     var lap: Int = 1
     var lastNormProgress: Float = 0f
     var checkpointMask: Int = 0
     var raceProgress: Float = 0f
     var finished: Boolean = false
+    var currentLapElapsedSec: Double = 0.0
     var currentLapElapsedMs: Long = 0L
     var bestLapMs: Long? = null
     var finishTimeMs: Long = 0L
@@ -93,6 +101,16 @@ class CarPhysicsState(
     var netLastPacketTimeMs: Long = 0L
     var netLastSequence: Int = -1
     var remoteConnected: Boolean = true
+
+    fun capturePrevPose() {
+        prevX = x
+        prevY = y
+        prevZ = z
+        prevHeadingYaw = headingYaw
+        prevPitch = pitch
+        prevRoll = roll
+        prevWheelSpin = wheelSpin
+    }
 
     fun resetOnGrid(track: TrackDefinition, slotIndex: Int) {
         val (pos, yaw) = track.gridSpawnPose(slotIndex)
@@ -110,6 +128,7 @@ class CarPhysicsState(
         braking = false
         drifting = false
         wrongWay = false
+        capturePrevPose()
         val proj = track.projectPoint(x, z, null)
         sampleIndex = proj.sampleIndex
         lastNormProgress = proj.normalizedProgress
@@ -121,6 +140,7 @@ class CarPhysicsState(
             raceProgress = proj.normalizedProgress
         }
         finished = false
+        currentLapElapsedSec = 0.0
         currentLapElapsedMs = 0L
         bestLapMs = null
         finishTimeMs = 0L
@@ -152,8 +172,24 @@ object VehiclePhysics {
         targetLaps: Int,
         allowMovement: Boolean
     ) {
+        car.capturePrevPose()
+
         if (car.isRemote) {
             stepRemoteInterpolation(car, track, dt)
+            return
+        }
+
+        // Hold cars completely still on grid during countdown (never reverse!)
+        if (!allowMovement) {
+            car.vx = 0f
+            car.vz = 0f
+            car.signedSpeed = 0f
+            car.braking = false
+            car.drifting = false
+            car.wrongWay = false
+            car.wheelSteer *= (1f - min(1f, 12f * dt))
+            car.pitch *= (1f - min(1f, 10f * dt))
+            car.roll *= (1f - min(1f, 10f * dt))
             return
         }
 
@@ -165,41 +201,54 @@ object VehiclePhysics {
         var forwardVel = car.vx * forwardX + car.vz * forwardZ
         var lateralVel = car.vx * rightX + car.vz * rightZ
 
-        val throttle = if (allowMovement && !car.finished) input.throttle.coerceIn(0f, 1f) else 0f
-        val brake = if (allowMovement && !car.finished) input.brake.coerceIn(0f, 1f) else if (car.finished) 0.55f else 1f
-        val steerInput = if (allowMovement && !car.finished) input.steer.coerceIn(-1f, 1f) else 0f
-        val handbrake = allowMovement && !car.finished && input.handbrake
+        val throttle = if (!car.finished) input.throttle.coerceIn(0f, 1f) else 0f
+        val brake = if (!car.finished) input.brake.coerceIn(0f, 1f) else 0f
+        val steerInput = if (!car.finished) input.steer.coerceIn(-1f, 1f) else 0f
+        val handbrake = !car.finished && input.handbrake
 
-        // Drive acceleration & braking / reverse
-        if (throttle > 0.01f) {
-            val speedRatio = (abs(forwardVel) / car.tuning.maxForwardSpeedMps).coerceIn(0f, 1.15f)
-            val torqueCurve = (1.12f - 0.55f * speedRatio * speedRatio).coerceAtLeast(0.28f)
-            forwardVel += car.tuning.accelerationMps2 * throttle * torqueCurve * dt
-        }
-
+        // Drive acceleration & braking / reverse (finished cars brake gently to 0, never reverse)
         var isBraking = false
-        if (brake > 0.01f) {
-            if (forwardVel > 1.2f) {
-                forwardVel -= car.tuning.brakeDecelMps2 * brake * dt
+        if (car.finished) {
+            if (forwardVel > 0.1f) {
+                forwardVel = max(0f, forwardVel - car.tuning.brakeDecelMps2 * 0.48f * dt)
+                isBraking = true
+            } else if (forwardVel < -0.1f) {
+                forwardVel = min(0f, forwardVel + car.tuning.brakeDecelMps2 * 0.48f * dt)
                 isBraking = true
             } else {
-                forwardVel -= car.tuning.accelerationMps2 * 0.55f * brake * dt
-                isBraking = false
+                forwardVel = 0f
             }
-        }
+            lateralVel *= (1f - min(1f, 12f * dt))
+        } else {
+            if (throttle > 0.01f) {
+                val speedRatio = (abs(forwardVel) / car.tuning.maxForwardSpeedMps).coerceIn(0f, 1.15f)
+                val torqueCurve = (1.12f - 0.55f * speedRatio * speedRatio).coerceAtLeast(0.28f)
+                forwardVel += car.tuning.accelerationMps2 * throttle * torqueCurve * dt
+            }
 
-        if (handbrake) {
-            forwardVel *= (1f - 1.35f * dt).coerceAtLeast(0f)
-            isBraking = true
-        }
+            if (brake > 0.01f) {
+                if (forwardVel > 0.8f) {
+                    forwardVel = max(0f, forwardVel - car.tuning.brakeDecelMps2 * brake * dt)
+                    isBraking = true
+                } else {
+                    forwardVel -= car.tuning.accelerationMps2 * 0.55f * brake * dt
+                    isBraking = false
+                }
+            }
 
-        // Aero drag + rolling resistance
-        val drag = DRAG_COEFF * forwardVel * abs(forwardVel)
-        forwardVel -= drag * dt
-        if (throttle < 0.01f && brake < 0.01f) {
-            val sign = if (forwardVel > 0f) 1f else if (forwardVel < 0f) -1f else 0f
-            val decel = ROLLING_RESIST * dt
-            forwardVel = if (abs(forwardVel) <= decel) 0f else forwardVel - sign * decel
+            if (handbrake) {
+                forwardVel *= (1f - 1.35f * dt).coerceAtLeast(0f)
+                isBraking = true
+            }
+
+            // Aero drag + rolling resistance
+            val drag = DRAG_COEFF * forwardVel * abs(forwardVel)
+            forwardVel -= drag * dt
+            if (throttle < 0.01f && brake < 0.01f) {
+                val sign = if (forwardVel > 0f) 1f else if (forwardVel < 0f) -1f else 0f
+                val decel = ROLLING_RESIST * dt
+                forwardVel = if (abs(forwardVel) <= decel) 0f else forwardVel - sign * decel
+            }
         }
 
         forwardVel = forwardVel.coerceIn(-car.tuning.maxReverseSpeedMps, car.tuning.maxForwardSpeedMps)
@@ -258,9 +307,9 @@ object VehiclePhysics {
             }
         }
 
-        // Smooth elevation & slope pitch
-        val targetY = TrackGenerator.groundHeightAt(s)
-        car.y += (targetY - car.y) * min(1f, 18f * dt)
+        // Smooth elevation & slope pitch (interpolated between spline samples)
+        val targetY = TrackGenerator.groundHeightInterpolated(track, car.x, car.z, car.sampleIndex)
+        car.y += (targetY - car.y) * min(1f, 22f * dt)
         val targetPitch = TrackGenerator.slopePitchAt(s, car.headingYaw) +
             (if (isBraking && speedAbs > 3f) 0.045f else if (throttle > 0.2f) -0.032f else 0f)
         val targetRoll = (-steerInput * (speedAbs / car.tuning.maxForwardSpeedMps).coerceIn(0f, 1f) * 0.11f) +
@@ -279,11 +328,12 @@ object VehiclePhysics {
 
         // Wrong-way check
         val headingDot = nfx * s.forward.x + nfz * s.forward.z
-        car.wrongWay = allowMovement && !car.finished && speedAbs > 3.5f && headingDot < -0.35f
+        car.wrongWay = !car.finished && speedAbs > 3.5f && headingDot < -0.35f
 
-        // Checkpoint & lap tracking
-        if (allowMovement && !car.finished) {
-            car.currentLapElapsedMs += (dt * 1000f).toLong()
+        // Checkpoint & lap tracking (Double-precision seconds eliminates truncation drift)
+        if (!car.finished) {
+            car.currentLapElapsedSec += dt.toDouble()
+            car.currentLapElapsedMs = (car.currentLapElapsedSec * 1000.0).toLong()
             updateLapProgress(car, proj.normalizedProgress, totalRaceMs, targetLaps)
         }
     }
@@ -306,6 +356,7 @@ object VehiclePhysics {
                     car.bestLapMs = lapTime
                 }
             }
+            car.currentLapElapsedSec = 0.0
             car.currentLapElapsedMs = 0L
             car.checkpointMask = 0
             car.lap += 1
