@@ -6,6 +6,8 @@ enum class ScreenRoute {
     MAIN_MENU,
     CAREER,
     GARAGE,
+    SETTINGS,
+    ABOUT,
     LAN_LOBBY,
     RACING
 }
@@ -147,7 +149,9 @@ data class PlayerProfile(
     val bestPlaceByTrack: Map<Int, Int> = emptyMap(),
     val bodyColorArgb: Int = CarPalettes.bodyColors.first().argb,
     val accentColorArgb: Int = CarPalettes.accentColors.first().argb,
-    val upgrades: UpgradeLevels = UpgradeLevels()
+    val upgrades: UpgradeLevels = UpgradeLevels(),
+    val steeringSensitivity: Float = 1.0f,
+    val gamepadDeadzone: Float = 0.14f
 ) {
     fun isTrackUnlocked(trackId: TrackId): Boolean =
         trackId.unlockCost == 0 || unlockedTrackIds.contains(trackId.id)

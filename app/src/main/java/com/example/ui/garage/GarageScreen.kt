@@ -24,14 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -65,12 +60,10 @@ fun GarageScreen(
     onDragCar: (Float) -> Unit,
     onDragCarEnd: () -> Unit,
     onSelectColors: (bodyArgb: Int, accentArgb: Int) -> Unit,
-    onPurchaseUpgrade: (UpgradeType) -> Unit,
-    onUpdateDriverName: (String) -> Unit
+    onPurchaseUpgrade: (UpgradeType) -> Unit
 ) {
     BackHandler(onBack = onBack)
 
-    var nameInput by remember(profile.driverName) { mutableStateOf(profile.driverName) }
     val currentTuning = remember(profile.upgrades) { VehicleTuning.fromUpgrades(profile.upgrades) }
     val slantBtn = rememberSlantShape(6.dp)
 
@@ -137,7 +130,7 @@ fun GarageScreen(
                     .weight(1f),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Left floating blade: Driver Tag + Paint & Accent swatches
+                // Left floating blade: Paint & Accent swatches only (driver settings moved to Settings)
                 TarmacPanel(
                     modifier = Modifier
                         .width(218.dp)
@@ -151,45 +144,6 @@ fun GarageScreen(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "DRIVER TAG",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SlateMuted
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = nameInput,
-                                onValueChange = { if (it.length <= 16) nameInput = it },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("garage_driver_name_input"),
-                                textStyle = MaterialTheme.typography.bodyMedium,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = AsphaltWhite,
-                                    unfocusedTextColor = AsphaltWhite,
-                                    focusedBorderColor = FlameOrange,
-                                    unfocusedBorderColor = TarmacBorder
-                                )
-                            )
-                            Button(
-                                onClick = { onUpdateDriverName(nameInput) },
-                                shape = slantBtn,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("garage_save_name_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FlameOrange,
-                                    contentColor = TarmacDeep
-                                )
-                            ) {
-                                Text("OK", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-
                         Text(
                             text = "BODY PAINT",
                             style = MaterialTheme.typography.labelSmall,

@@ -1,9 +1,11 @@
 <resources>
     <string name="app_name">TarmacZero</string>
-    <string name="tagline">Low-Poly Asphalt Racing</string>
     <string name="menu_career">Career</string>
     <string name="menu_lan">LAN Race</string>
     <string name="menu_garage">Garage</string>
+    <string name="menu_settings">Settings</string>
+    <string name="menu_about">About Us</string>
+    <string name="menu_exit">Exit</string>
     <string name="menu_quick_race">Quick Race</string>
     <string name="credits_format">%1$d CR</string>
     <string name="back">Back</string>
@@ -50,4 +52,20 @@
     <string name="trophy_bronze">3rd</string>
     <string name="player_name_label">Driver Name</string>
     <string name="wrong_way">WRONG WAY</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_save">Save</string>
+    <string name="settings_input_status">Input Device</string>
+    <string name="settings_rescan_gamepad">Rescan Gamepad</string>
+    <string name="settings_steering_sensitivity">Steering Sensitivity</string>
+    <string name="settings_gamepad_deadzone">Gamepad Deadzone</string>
+    <string name="settings_reset_career">Reset Career Data</string>
+    <string name="settings_reset_title">Reset Career Data?</string>
+    <string name="settings_reset_body">This clears credits, unlocked circuits, lap records, upgrades, paint, and driver name. Your control tuning stays saved.</string>
+    <string name="settings_reset_confirm">Reset</string>
+    <string name="settings_cancel">Cancel</string>
+    <string name="about_title">About Us</string>
+    <string name="exit_dialog_title">Exit Game?</string>
+    <string name="exit_dialog_body">Close TarmacZero and return to your home screen?</string>
+    <string name="exit_dialog_confirm">Exit</string>
+    <string name="exit_dialog_stay">Stay</string>
 </resources>

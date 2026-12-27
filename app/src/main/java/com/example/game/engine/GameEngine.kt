@@ -106,6 +106,7 @@ class GameEngine(context: Context) {
         scope.launch {
             repository.profileFlow.collect { p ->
                 _profile.value = p
+                inputManager.updateControlTuning(p.steeringSensitivity, p.gamepadDeadzone)
                 if (_screen.value == ScreenRoute.LAN_LOBBY) {
                     lanManager.updateHostProfile(p)
                 }
@@ -414,6 +415,21 @@ class GameEngine(context: Context) {
             repository.unlockTrack(trackId)
         }
     }
+
+    fun updateControlSettings(steeringSensitivity: Float, gamepadDeadzone: Float) {
+        inputManager.updateControlTuning(steeringSensitivity, gamepadDeadzone)
+        scope.launch {
+            repository.updateControlSettings(steeringSensitivity, gamepadDeadzone)
+        }
+    }
+
+    fun resetCareerProgress() {
+        scope.launch {
+            repository.resetCareerProgress()
+        }
+    }
+
+    fun rescanGamepad(): Boolean = inputManager.hasConnectedGamepad()
 
     fun hostLanLobby(trackId: TrackId) {
         lanManager.startHost(_profile.value, trackId)

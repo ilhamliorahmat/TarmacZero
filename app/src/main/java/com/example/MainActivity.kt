@@ -22,11 +22,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,13 +41,16 @@ import com.example.game.model.RacePhase
 import com.example.game.model.ScreenRoute
 import com.example.game.render.GlRaceRenderer
 import com.example.ui.components.GamepadCursorOverlay
+import com.example.ui.components.TarmacConfirmDialog
 import com.example.ui.garage.GarageScreen
 import com.example.ui.hud.PauseMenuOverlay
 import com.example.ui.hud.PodiumScreenOverlay
 import com.example.ui.hud.RaceHudOverlay
 import com.example.ui.lobby.LanLobbyScreen
+import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CareerScreen
 import com.example.ui.screens.MainMenuScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AsphaltWhite
 import com.example.ui.theme.FlameOrange
 import com.example.ui.theme.TarmacDeep
@@ -56,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private var glSurfaceView: GLSurfaceView? = null
     private var supportsGles3 = false
     private var isDispatchingSyntheticTouch = false
+    @Volatile private var exitDialogVisible = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,8 +85,9 @@ class MainActivity : ComponentActivity() {
         gameEngine.inputManager.setOnBackAction {
             val screen = gameEngine.screen.value
             val phase = gameEngine.racePhaseState.value
-            val canGoBack = screen != ScreenRoute.MAIN_MENU &&
-                (screen != ScreenRoute.RACING || phase == RacePhase.PAUSED || phase == RacePhase.FINISHED)
+            val canGoBack = exitDialogVisible ||
+                (screen != ScreenRoute.MAIN_MENU &&
+                    (screen != ScreenRoute.RACING || phase == RacePhase.PAUSED || phase == RacePhase.FINISHED))
             if (canGoBack) {
                 runOnUiThread {
                     onBackPressedDispatcher.onBackPressed()
@@ -92,7 +101,12 @@ class MainActivity : ComponentActivity() {
                     gameEngine = gameEngine,
                     cursorController = cursorController,
                     supportsGles3 = supportsGles3,
-                    onGlViewCreated = { glSurfaceView = it }
+                    onGlViewCreated = { glSurfaceView = it },
+                    onExitDialogVisibleChanged = { exitDialogVisible = it },
+                    onExitApp = {
+                        gameEngine.lanManager.leaveSession()
+                        finishAffinity()
+                    }
                 )
             }
         }
@@ -157,7 +171,9 @@ private fun TarmacZeroApp(
     gameEngine: GameEngine,
     cursorController: GamepadCursorController,
     supportsGles3: Boolean,
-    onGlViewCreated: (GLSurfaceView) -> Unit
+    onGlViewCreated: (GLSurfaceView) -> Unit,
+    onExitDialogVisibleChanged: (Boolean) -> Unit,
+    onExitApp: () -> Unit
 ) {
     val screen by gameEngine.screen.collectAsStateWithLifecycle()
     val racePhase by gameEngine.racePhaseState.collectAsStateWithLifecycle()
@@ -166,6 +182,11 @@ private fun TarmacZeroApp(
     val inputMode by gameEngine.inputManager.inputMode.collectAsStateWithLifecycle()
     val gamepadName by gameEngine.inputManager.gamepadName.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
+    var showExitDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showExitDialog) {
+        onExitDialogVisibleChanged(showExitDialog)
+    }
 
     val cursorAllowed = CursorMath.shouldShowCursor(screen, racePhase, inputMode)
 
@@ -247,7 +268,10 @@ private fun TarmacZeroApp(
                     },
                     onOpenCareer = { gameEngine.navigateTo(ScreenRoute.CAREER) },
                     onOpenLan = { gameEngine.navigateTo(ScreenRoute.LAN_LOBBY) },
-                    onOpenGarage = { gameEngine.navigateTo(ScreenRoute.GARAGE) }
+                    onOpenGarage = { gameEngine.navigateTo(ScreenRoute.GARAGE) },
+                    onOpenSettings = { gameEngine.navigateTo(ScreenRoute.SETTINGS) },
+                    onOpenAbout = { gameEngine.navigateTo(ScreenRoute.ABOUT) },
+                    onExitClick = { showExitDialog = true }
                 )
             }
             ScreenRoute.CAREER -> {
@@ -265,8 +289,25 @@ private fun TarmacZeroApp(
                     onDragCar = { gameEngine.onGarageDrag(it) },
                     onDragCarEnd = { gameEngine.onGarageDragEnd() },
                     onSelectColors = { body, accent -> gameEngine.setCarColors(body, accent) },
-                    onPurchaseUpgrade = { gameEngine.purchaseUpgrade(it) },
-                    onUpdateDriverName = { gameEngine.updateDriverName(it) }
+                    onPurchaseUpgrade = { gameEngine.purchaseUpgrade(it) }
+                )
+            }
+            ScreenRoute.SETTINGS -> {
+                SettingsScreen(
+                    profile = profile,
+                    inputMode = inputMode,
+                    gamepadName = gamepadName,
+                    onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
+                    onUpdateDriverName = { gameEngine.updateDriverName(it) },
+                    onUpdateControlSettings = { sens, dz -> gameEngine.updateControlSettings(sens, dz) },
+                    onRescanGamepad = { gameEngine.rescanGamepad() },
+                    onResetCareerProgress = { gameEngine.resetCareerProgress() }
+                )
+            }
+            ScreenRoute.ABOUT -> {
+                AboutScreen(
+                    profile = profile,
+                    onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) }
                 )
             }
             ScreenRoute.LAN_LOBBY -> {
@@ -287,6 +328,23 @@ private fun TarmacZeroApp(
             ScreenRoute.RACING -> {
                 RaceScreenOverlay(gameEngine = gameEngine)
             }
+        }
+
+        if (showExitDialog && screen == ScreenRoute.MAIN_MENU) {
+            TarmacConfirmDialog(
+                title = stringResource(R.string.exit_dialog_title),
+                body = stringResource(R.string.exit_dialog_body),
+                confirmText = stringResource(R.string.exit_dialog_confirm),
+                dismissText = stringResource(R.string.exit_dialog_stay),
+                destructive = true,
+                confirmTestTag = "exit_dialog_confirm_button",
+                dismissTestTag = "exit_dialog_stay_button",
+                onConfirm = {
+                    showExitDialog = false
+                    onExitApp()
+                },
+                onDismiss = { showExitDialog = false }
+            )
         }
 
         GamepadCursorOverlay(cursorStateFlow = cursorController.state)

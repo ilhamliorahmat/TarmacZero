@@ -17,11 +17,16 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
@@ -58,10 +63,13 @@ fun MainMenuScreen(
     onQuickRace: () -> Unit,
     onOpenCareer: () -> Unit,
     onOpenLan: () -> Unit,
-    onOpenGarage: () -> Unit
+    onOpenGarage: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onExitClick: () -> Unit
 ) {
-    val slashOuterShape = remember { leftBladeShape(topRatio = 1f, bottomRatio = 0.82f) }
-    val bladeInnerShape = remember { leftBladeShape(topRatio = 0.986f, bottomRatio = 0.806f) }
+    val slashOuterShape = remember { leftBladeShape(topRatio = 1f, bottomRatio = 0.84f) }
+    val bladeInnerShape = remember { leftBladeShape(topRatio = 0.986f, bottomRatio = 0.826f) }
     val slant = rememberSlantShape(8.dp)
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -69,30 +77,32 @@ fun MainMenuScreen(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.49f)
+                .fillMaxWidth(0.54f)
                 .clip(slashOuterShape)
                 .background(FlameOrange)
         )
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.49f)
+                .fillMaxWidth(0.54f)
                 .clip(bladeInnerShape)
                 .background(TarmacDeep.copy(alpha = 0.91f))
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(start = 32.dp, end = 54.dp, top = 20.dp, bottom = 20.dp),
+                .padding(start = 26.dp, end = 54.dp, top = 12.dp, bottom = 12.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Column(
-                modifier = Modifier.width(284.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .width(316.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Column {
                     Text(
                         text = "TARMAC",
                         style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 48.sp,
-                            lineHeight = 44.sp,
+                            fontSize = 40.sp,
+                            lineHeight = 36.sp,
                             fontStyle = FontStyle.Italic
                         ),
                         color = AsphaltWhite
@@ -100,21 +110,15 @@ fun MainMenuScreen(
                     Text(
                         text = "ZERO",
                         style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 48.sp,
-                            lineHeight = 44.sp,
+                            fontSize = 40.sp,
+                            lineHeight = 36.sp,
                             fontStyle = FontStyle.Italic
                         ),
                         color = FlameOrange
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "PROCEDURAL 3D ASPHALT RACING",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SlateMuted
-                    )
                 }
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
 
                 TarmacPrimaryButton(
                     text = "Quick Race",
@@ -138,6 +142,7 @@ fun MainMenuScreen(
                         text = "Career",
                         onClick = onOpenCareer,
                         icon = Icons.Default.EmojiEvents,
+                        horizontalPadding = 10.dp,
                         modifier = Modifier.weight(1f),
                         testTag = "menu_career_button"
                     )
@@ -145,18 +150,56 @@ fun MainMenuScreen(
                         text = "LAN",
                         onClick = onOpenLan,
                         icon = Icons.Default.Wifi,
+                        horizontalPadding = 10.dp,
                         modifier = Modifier.weight(1f),
                         testTag = "menu_lan_button"
                     )
                 }
 
-                TarmacSecondaryButton(
-                    text = "Garage & Upgrades",
-                    onClick = onOpenGarage,
-                    icon = Icons.Default.Build,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    testTag = "menu_garage_button"
-                )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TarmacSecondaryButton(
+                        text = "Garage",
+                        onClick = onOpenGarage,
+                        icon = Icons.Default.Build,
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier.weight(1f),
+                        testTag = "menu_garage_button"
+                    )
+                    TarmacSecondaryButton(
+                        text = "Settings",
+                        onClick = onOpenSettings,
+                        icon = Icons.Default.Settings,
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier.weight(1f),
+                        testTag = "menu_settings_button"
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TarmacSecondaryButton(
+                        text = "About Us",
+                        onClick = onOpenAbout,
+                        icon = Icons.Default.Info,
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier.weight(1f),
+                        testTag = "menu_about_button"
+                    )
+                    TarmacSecondaryButton(
+                        text = "Exit",
+                        onClick = onExitClick,
+                        icon = Icons.AutoMirrored.Filled.ExitToApp,
+                        destructive = true,
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier.weight(1f),
+                        testTag = "menu_exit_button"
+                    )
+                }
             }
         }
 

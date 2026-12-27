@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -31,6 +32,8 @@ class PlayerProgressRepository(private val context: Context) {
         val tiresLevel = intPreferencesKey("upgrade_tires")
         val turboLevel = intPreferencesKey("upgrade_turbo")
         val brakesLevel = intPreferencesKey("upgrade_brakes")
+        val steeringSensitivity = floatPreferencesKey("steering_sensitivity")
+        val gamepadDeadzone = floatPreferencesKey("gamepad_deadzone")
 
         fun bestLapKey(trackId: Int) = longPreferencesKey("best_lap_$trackId")
         fun bestPlaceKey(trackId: Int) = intPreferencesKey("best_place_$trackId")
@@ -62,7 +65,9 @@ class PlayerProgressRepository(private val context: Context) {
                 tires = (prefs[Keys.tiresLevel] ?: 1).coerceIn(1, 5),
                 turbo = (prefs[Keys.turboLevel] ?: 1).coerceIn(1, 5),
                 brakes = (prefs[Keys.brakesLevel] ?: 1).coerceIn(1, 5)
-            )
+            ),
+            steeringSensitivity = (prefs[Keys.steeringSensitivity] ?: 1.0f).coerceIn(0.6f, 1.4f),
+            gamepadDeadzone = (prefs[Keys.gamepadDeadzone] ?: 0.14f).coerceIn(0.05f, 0.30f)
         )
     }
 
@@ -140,6 +145,31 @@ class PlayerProgressRepository(private val context: Context) {
                 if (oldLap == null || oldLap <= 0L || bestLapMs < oldLap) {
                     prefs[lapKey] = bestLapMs
                 }
+            }
+        }
+    }
+
+    suspend fun updateControlSettings(steeringSensitivity: Float, gamepadDeadzone: Float) {
+        context.tarmacDataStore.edit { prefs ->
+            prefs[Keys.steeringSensitivity] = steeringSensitivity.coerceIn(0.6f, 1.4f)
+            prefs[Keys.gamepadDeadzone] = gamepadDeadzone.coerceIn(0.05f, 0.30f)
+        }
+    }
+
+    suspend fun resetCareerProgress() {
+        context.tarmacDataStore.edit { prefs ->
+            prefs.remove(Keys.driverName)
+            prefs.remove(Keys.credits)
+            prefs.remove(Keys.unlockedTracks)
+            prefs.remove(Keys.bodyColor)
+            prefs.remove(Keys.accentColor)
+            prefs.remove(Keys.engineLevel)
+            prefs.remove(Keys.tiresLevel)
+            prefs.remove(Keys.turboLevel)
+            prefs.remove(Keys.brakesLevel)
+            TrackId.entries.forEach { track ->
+                prefs.remove(Keys.bestLapKey(track.id))
+                prefs.remove(Keys.bestPlaceKey(track.id))
             }
         }
     }

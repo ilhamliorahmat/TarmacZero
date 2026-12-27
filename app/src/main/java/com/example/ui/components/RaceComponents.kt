@@ -1,21 +1,25 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,12 +49,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.game.model.MinimapCarDot
 import com.example.game.track.MinimapPoint
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AsphaltWhite
+import com.example.ui.theme.DangerRed
 import com.example.ui.theme.FlameOrange
 import com.example.ui.theme.FlameOrangeBright
 import com.example.ui.theme.GlassDark
@@ -161,26 +168,39 @@ fun TarmacSecondaryButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     selected: Boolean = false,
+    destructive: Boolean = false,
+    horizontalPadding: Dp = 14.dp,
     testTag: String? = null
 ) {
     val shape = rememberSlantShape(8.dp)
     val mod = if (testTag != null) modifier.testTag(testTag) else modifier
     val borderColor = when {
+        destructive && enabled -> DangerRed.copy(alpha = 0.85f)
         selected -> FlameOrange
         enabled -> TarmacBorder
         else -> TarmacSurfaceHigh
     }
-    val container = if (selected) FlameOrange.copy(alpha = 0.22f) else GlassDark
+    val container = when {
+        destructive && enabled -> DangerRed.copy(alpha = 0.14f)
+        selected -> FlameOrange.copy(alpha = 0.22f)
+        else -> GlassDark
+    }
+    val contentTint = when {
+        !enabled -> SlateMuted
+        destructive -> DangerRed
+        selected -> FlameOrangeBright
+        else -> AsphaltWhite
+    }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         modifier = mod.height(48.dp),
         shape = shape,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 10.dp),
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = container,
-            contentColor = AsphaltWhite,
+            contentColor = if (destructive) DangerRed else AsphaltWhite,
             disabledContentColor = SlateMuted
         )
     ) {
@@ -188,12 +208,17 @@ fun TarmacSecondaryButton(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (selected) FlameOrangeBright else if (enabled) AsphaltWhite else SlateMuted,
+                tint = contentTint,
                 modifier = Modifier.size(18.dp)
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
         }
-        Text(text = text.uppercase(), style = MaterialTheme.typography.labelLarge)
+        Text(
+            text = text.uppercase(),
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -411,5 +436,100 @@ fun StatRow(label: String, value: String, valueColor: Color = AsphaltWhite) {
     Column(horizontalAlignment = Alignment.Start) {
         Text(text = label.uppercase(), style = MaterialTheme.typography.labelSmall, color = SlateMuted)
         Text(text = value, style = MaterialTheme.typography.labelMedium, color = valueColor)
+    }
+}
+
+@Composable
+fun TarmacConfirmDialog(
+    title: String,
+    body: String,
+    confirmText: String,
+    dismissText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    destructive: Boolean = false,
+    confirmTestTag: String = "dialog_confirm_button",
+    dismissTestTag: String = "dialog_dismiss_button"
+) {
+    BackHandler(onBack = onDismiss)
+    val slant = rememberSlantShape(10.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TarmacDeep.copy(alpha = 0.72f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        TarmacPanel(
+            modifier = Modifier
+                .widthIn(min = 320.dp, max = 440.dp)
+                .padding(horizontal = 24.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            borderColor = if (destructive) DangerRed.copy(alpha = 0.8f) else FlameOrange,
+            cut = 12.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(26.dp)
+                            .background(if (destructive) DangerRed else FlameOrange)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = title.uppercase(),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontStyle = FontStyle.Italic),
+                        color = AsphaltWhite
+                    )
+                }
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TarmacSecondaryButton(
+                        text = dismissText,
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        testTag = dismissTestTag
+                    )
+                    Button(
+                        onClick = onConfirm,
+                        shape = slant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag(confirmTestTag),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (destructive) DangerRed else FlameOrange,
+                            contentColor = if (destructive) AsphaltWhite else TarmacDeep
+                        )
+                    ) {
+                        Text(
+                            text = confirmText.uppercase(),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 }

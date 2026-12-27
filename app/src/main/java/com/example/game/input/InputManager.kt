@@ -54,9 +54,16 @@ class InputManager(
 
     @Volatile private var cursorModeActive = false
     @Volatile private var lastGamepadEventMs = 0L
+    @Volatile private var userDeadzone = 0.14f
+    @Volatile private var steeringSensitivity = 1.0f
 
     fun setOnBackAction(action: (() -> Unit)?) {
         onBackAction = action
+    }
+
+    fun updateControlTuning(steeringSensitivity: Float, gamepadDeadzone: Float) {
+        this.steeringSensitivity = steeringSensitivity.coerceIn(0.6f, 1.4f)
+        this.userDeadzone = gamepadDeadzone.coerceIn(0.05f, 0.30f)
     }
 
     fun setCursorModeActive(active: Boolean) {
@@ -96,6 +103,10 @@ class InputManager(
             }
         }
         _gamepadName.value = null
+        if (_inputMode.value == InputMode.GAMEPAD) {
+            _inputMode.value = InputMode.TOUCH
+            clearCursorInputs()
+        }
         return false
     }
 
@@ -144,10 +155,11 @@ class InputManager(
         }
 
         if (event.action == MotionEvent.ACTION_MOVE) {
-            val deadzoneX = event.device?.getMotionRange(MotionEvent.AXIS_X, src)?.flat?.coerceAtLeast(0.12f) ?: 0.14f
-            val deadzoneY = event.device?.getMotionRange(MotionEvent.AXIS_Y, src)?.flat?.coerceAtLeast(0.12f) ?: 0.14f
-            val deadzoneRx = event.device?.getMotionRange(MotionEvent.AXIS_Z, src)?.flat?.coerceAtLeast(0.14f) ?: 0.16f
-            val deadzoneRy = event.device?.getMotionRange(MotionEvent.AXIS_RZ, src)?.flat?.coerceAtLeast(0.14f) ?: 0.16f
+            val baseDz = userDeadzone
+            val deadzoneX = event.device?.getMotionRange(MotionEvent.AXIS_X, src)?.flat?.coerceAtLeast(baseDz) ?: baseDz
+            val deadzoneY = event.device?.getMotionRange(MotionEvent.AXIS_Y, src)?.flat?.coerceAtLeast(baseDz) ?: baseDz
+            val deadzoneRx = event.device?.getMotionRange(MotionEvent.AXIS_Z, src)?.flat?.coerceAtLeast(baseDz) ?: baseDz
+            val deadzoneRy = event.device?.getMotionRange(MotionEvent.AXIS_RZ, src)?.flat?.coerceAtLeast(baseDz) ?: baseDz
 
             padSteer = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzoneX)
             padStickY = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzoneY)
@@ -313,17 +325,17 @@ class InputManager(
         val touchActive = touchSteerLeft || touchSteerRight || touchThrottle || touchBrake || touchHandbrake
         return if (_inputMode.value == InputMode.GAMEPAD && !touchActive) {
             val dpadSteer = (if (padDpadRight) 1f else 0f) - (if (padDpadLeft) 1f else 0f)
-            val steer = if (abs(padSteer) > 0.01f) padSteer else dpadSteer
+            val rawSteer = if (abs(padSteer) > 0.01f) padSteer else dpadSteer
             ControlInput(
-                steer = steer.coerceIn(-1f, 1f),
+                steer = (rawSteer * steeringSensitivity).coerceIn(-1f, 1f),
                 throttle = maxOf(padThrottleAnalog, if (padThrottleDigital) 1f else 0f),
                 brake = maxOf(padBrakeAnalog, if (padBrakeDigital) 1f else 0f),
                 handbrake = padHandbrake
             )
         } else {
-            val steer = (if (touchSteerRight) 1f else 0f) - (if (touchSteerLeft) 1f else 0f)
+            val rawSteer = (if (touchSteerRight) 1f else 0f) - (if (touchSteerLeft) 1f else 0f)
             ControlInput(
-                steer = steer,
+                steer = (rawSteer * steeringSensitivity).coerceIn(-1f, 1f),
                 throttle = if (touchThrottle) 1f else 0f,
                 brake = if (touchBrake) 1f else 0f,
                 handbrake = touchHandbrake
