@@ -53,6 +53,7 @@ data class RendererTelemetrySample(
     val glRenderer: String,
     val maxMsaaSamples: Int,
     val activeMsaaSamples: Int,
+    val msaaFallbackActive: Boolean,
     val renderWidthPx: Int,
     val renderHeightPx: Int,
     val farClipM: Float,
@@ -113,7 +114,7 @@ class GlRaceRenderer(
         GLES30.glCullFace(GLES30.GL_BACK)
 
         glRendererName = GLES30.glGetString(GLES30.GL_RENDERER)?.take(42) ?: "Unknown"
-        offscreenTarget.releaseBuffers()
+        offscreenTarget.resetForNewContext()
         offscreenTarget.queryHardwareCapabilities()
 
         shader = ShaderProgram()
@@ -191,6 +192,7 @@ class GlRaceRenderer(
                     glRenderer = glRendererName,
                     maxMsaaSamples = offscreenTarget.maxSupportedSamples,
                     activeMsaaSamples = offscreenTarget.activeSamples,
+                    msaaFallbackActive = offscreenTarget.msaaFallbackActive,
                     renderWidthPx = offscreenTarget.renderWidth,
                     renderHeightPx = offscreenTarget.renderHeight,
                     farClipM = lastFarClip,

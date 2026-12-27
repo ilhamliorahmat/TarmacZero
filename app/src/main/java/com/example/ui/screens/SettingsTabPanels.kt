@@ -445,7 +445,10 @@ internal fun SettingsDevTab(
                 TelemetryLine("FPS / Frame", "${telemetry.fps} FPS (${String.format("%.1f", telemetry.frameTimeMs)} ms)")
                 TelemetryLine("GPU", telemetry.glRenderer)
                 TelemetryLine("Render Buffer", "${telemetry.renderWidthPx} x ${telemetry.renderHeightPx}")
-                TelemetryLine("MSAA", "${telemetry.activeMsaaSamples}x active (max ${telemetry.maxMsaaSamples}x)")
+                TelemetryLine(
+                    "MSAA",
+                    "${telemetry.activeMsaaSamples}x active (max ${telemetry.maxMsaaSamples}x)${if (telemetry.msaaFallbackActive) " fallback" else ""}"
+                )
                 TelemetryLine("Shader / Ring", "${telemetry.shaderTier.label} / ${if (telemetry.horizonRingDrawn) "Drawn" else "Culled"}")
                 TelemetryLine("Far / Fog", "${telemetry.farClipM.toInt()} m / ${telemetry.fogRangeText}")
                 TelemetryLine("Biome", telemetry.activeBiome)

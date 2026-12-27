@@ -780,6 +780,7 @@ class GameEngine(context: Context) {
             glRenderer = r?.glRenderer ?: "Initializing",
             maxMsaaSamples = r?.maxMsaaSamples ?: 0,
             activeMsaaSamples = r?.activeMsaaSamples ?: 0,
+            msaaFallbackActive = r?.msaaFallbackActive ?: false,
             renderWidthPx = r?.renderWidthPx ?: 0,
             renderHeightPx = r?.renderHeightPx ?: 0,
             farClipM = r?.farClipM ?: 0f,

@@ -172,6 +172,7 @@ data class TelemetrySnapshot(
     val glRenderer: String = "Unknown",
     val maxMsaaSamples: Int = 0,
     val activeMsaaSamples: Int = 0,
+    val msaaFallbackActive: Boolean = false,
     val renderWidthPx: Int = 0,
     val renderHeightPx: Int = 0,
     val farClipM: Float = 0f,

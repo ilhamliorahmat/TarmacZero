@@ -639,43 +639,43 @@ private fun SensorControlsOverlay(
 
 @Composable
 private fun TelemetryHudBox(telemetry: TelemetrySnapshot) {
-    val shape = rememberChamferShape(6.dp)
+    val shape = rememberChamferShape(4.dp)
+    val aaText = if (telemetry.msaaFallbackActive) "MSAA FB" else "MSAA ${telemetry.activeMsaaSamples}x"
+    val resText = if (telemetry.renderHeightPx > 0) "${telemetry.renderHeightPx}p" else "--p"
+    val isSensor = telemetry.inputSource.equals("Sensor", ignoreCase = true)
+    val line1 = "${telemetry.fps} FPS · ${String.format("%.1f", telemetry.frameTimeMs)}ms · $resText · $aaText"
+    val line2Base = String.format(
+        "%.1f m/s · S%d · STR %.2f · FAR %dm",
+        telemetry.speedMps,
+        telemetry.sampleIndex,
+        telemetry.rawSteer,
+        telemetry.farClipM.toInt()
+    )
+    val line2 = if (isSensor) {
+        "$line2Base · TILT ${String.format("%.1f", telemetry.sensorTiltDeg)}"
+    } else {
+        line2Base
+    }
+
     Column(
         modifier = Modifier
             .clip(shape)
-            .background(GlassDarkStrong.copy(alpha = 0.84f))
-            .border(1.dp, AmberGold.copy(alpha = 0.5f), shape)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .background(GlassDarkStrong.copy(alpha = 0.80f))
+            .border(1.dp, AmberGold.copy(alpha = 0.42f), shape)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Text(
-            text = "FPS ${telemetry.fps} (${String.format("%.1f", telemetry.frameTimeMs)}ms)  ${telemetry.renderWidthPx}x${telemetry.renderHeightPx}  MSAA ${telemetry.activeMsaaSamples}x",
-            style = MaterialTheme.typography.labelSmall,
-            color = RacingGreen
+            text = line1,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+            color = if (telemetry.msaaFallbackActive) AmberGold else RacingGreen,
+            maxLines = 1
         )
         Text(
-            text = "FAR ${telemetry.farClipM.toInt()}m  FOG ${telemetry.fogRangeText}  ${telemetry.shaderTier.label}  RING ${if (telemetry.horizonRingDrawn) "ON" else "CULLED"}",
-            style = MaterialTheme.typography.labelSmall,
-            color = AmberGold
-        )
-        Text(
-            text = String.format(
-                "XYZ %.1f %.1f %.1f  YAW %.0f  SPD %.1fm/s  S%d",
-                telemetry.carX, telemetry.carY, telemetry.carZ,
-                telemetry.headingDeg, telemetry.speedMps, telemetry.sampleIndex
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = AsphaltWhite
-        )
-        Text(
-            text = String.format(
-                "%s  STR %.2f  THR %.2f  BRK %.2f  TILT %.1f  CURV %.3f",
-                telemetry.inputSource.uppercase(),
-                telemetry.rawSteer, telemetry.rawThrottle, telemetry.rawBrake,
-                telemetry.sensorTiltDeg, telemetry.curvature
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = SlateMuted
+            text = line2,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+            color = AsphaltWhite,
+            maxLines = 1
         )
     }
 }

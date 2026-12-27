@@ -8,6 +8,9 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -231,6 +234,7 @@ private fun TarmacZeroApp(
                 factory = { ctx ->
                     GLSurfaceView(ctx).apply {
                         setEGLContextClientVersion(3)
+                        setEGLConfigChooser(SafeRgbaConfigChooser())
                         preserveEGLContextOnPause = true
                         setRenderer(
                             GlRaceRenderer(
@@ -387,5 +391,44 @@ private fun RaceScreenOverlay(gameEngine: GameEngine) {
             onRaceAgain = { gameEngine.restartRace() },
             onExitToMenu = { gameEngine.exitToMenu() }
         )
+    }
+}
+
+private class SafeRgbaConfigChooser : GLSurfaceView.EGLConfigChooser {
+    override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+        val es3Bit = 0x0040 // EGL_OPENGL_ES3_BIT_KHR
+        val preferred = intArrayOf(
+            EGL10.EGL_RENDERABLE_TYPE, es3Bit,
+            EGL10.EGL_RED_SIZE, 8,
+            EGL10.EGL_GREEN_SIZE, 8,
+            EGL10.EGL_BLUE_SIZE, 8,
+            EGL10.EGL_ALPHA_SIZE, 8,
+            EGL10.EGL_DEPTH_SIZE, 16,
+            EGL10.EGL_NONE
+        )
+        val fallback = intArrayOf(
+            EGL10.EGL_RENDERABLE_TYPE, es3Bit,
+            EGL10.EGL_RED_SIZE, 5,
+            EGL10.EGL_GREEN_SIZE, 6,
+            EGL10.EGL_BLUE_SIZE, 5,
+            EGL10.EGL_DEPTH_SIZE, 16,
+            EGL10.EGL_NONE
+        )
+        return findFirstConfig(egl, display, preferred)
+            ?: findFirstConfig(egl, display, fallback)
+            ?: findFirstConfig(egl, display, intArrayOf(EGL10.EGL_NONE))
+            ?: throw IllegalStateException("No compatible EGL config found")
+    }
+
+    private fun findFirstConfig(egl: EGL10, display: EGLDisplay, attribs: IntArray): EGLConfig? {
+        val count = IntArray(1)
+        if (!egl.eglChooseConfig(display, attribs, null, 0, count) || count[0] <= 0) {
+            return null
+        }
+        val configs = arrayOfNulls<EGLConfig>(count[0])
+        if (!egl.eglChooseConfig(display, attribs, configs, count[0], count)) {
+            return null
+        }
+        return configs.firstOrNull()
     }
 }

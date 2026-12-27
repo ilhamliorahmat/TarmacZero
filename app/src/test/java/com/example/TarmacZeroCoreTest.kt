@@ -326,4 +326,20 @@ class TarmacZeroCoreTest {
         assertFalse(com.example.game.security.DevModeVerifier.verifyCode("wrong-code"))
         assertFalse(com.example.game.security.DevModeVerifier.verifyCode("123456"))
     }
+
+    @Test
+    fun msaaTargetPolicy_clampsSamplesAndRespectsFallback() {
+        val policy = com.example.game.render.MsaaTargetPolicy
+        assertEquals(0, policy.clampSamples(requested = 0, maxSupported = 4))
+        assertEquals(2, policy.clampSamples(requested = 2, maxSupported = 4))
+        assertEquals(4, policy.clampSamples(requested = 4, maxSupported = 4))
+        assertEquals(2, policy.clampSamples(requested = 4, maxSupported = 2))
+        assertEquals(0, policy.clampSamples(requested = 4, maxSupported = 1))
+        assertEquals(0, policy.clampSamples(requested = 4, maxSupported = 4, fallbackTriggered = true))
+
+        assertFalse(policy.shouldUseOffscreen(1280, 720, 1280, 720, activeSamples = 0, offscreenFallbackTriggered = false))
+        assertTrue(policy.shouldUseOffscreen(1280, 720, 1280, 720, activeSamples = 2, offscreenFallbackTriggered = false))
+        assertTrue(policy.shouldUseOffscreen(1024, 576, 1280, 720, activeSamples = 0, offscreenFallbackTriggered = false))
+        assertFalse(policy.shouldUseOffscreen(1024, 576, 1280, 720, activeSamples = 2, offscreenFallbackTriggered = true))
+    }
 }
