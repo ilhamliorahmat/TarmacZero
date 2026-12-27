@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Gamepad
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,9 +39,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.game.input.InputManager
 import com.example.game.model.InputMode
 import com.example.game.model.RaceHudSnapshot
@@ -165,7 +165,7 @@ fun RaceHudOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Gamepad,
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_gamepad),
                         contentDescription = "Gamepad active",
                         tint = RacingGreen,
                         modifier = Modifier.size(16.dp)
@@ -208,7 +208,7 @@ fun RaceHudOverlay(
                     modifier = Modifier.testTag("hud_pause_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Pause,
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_pause),
                         contentDescription = "Pause race",
                         tint = AsphaltWhite
                     )

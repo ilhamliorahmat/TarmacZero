@@ -20,10 +20,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -41,8 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.game.model.InputMode
@@ -197,7 +196,9 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = if (gamepadName != null) Icons.Default.Gamepad else Icons.Default.TouchApp,
+                                imageVector = ImageVector.vectorResource(
+                                    if (gamepadName != null) R.drawable.ic_gamepad else R.drawable.ic_touch
+                                ),
                                 contentDescription = "Active input device",
                                 tint = if (gamepadName != null) RacingGreen else FlameOrange,
                                 modifier = Modifier.size(20.dp)
@@ -340,7 +341,7 @@ fun SettingsScreen(
                         TarmacSecondaryButton(
                             text = stringResource(R.string.settings_reset_career),
                             onClick = { showResetDialog = true },
-                            icon = Icons.Default.DeleteOutline,
+                            icon = ImageVector.vectorResource(R.drawable.ic_delete),
                             destructive = true,
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "settings_reset_progress_button"

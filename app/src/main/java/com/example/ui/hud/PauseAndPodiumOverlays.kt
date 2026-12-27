@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -30,8 +29,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.game.model.RaceHudSnapshot
 import com.example.game.model.formatRaceTimeMs
 import com.example.ui.components.TarmacPanel
@@ -159,7 +161,7 @@ fun PodiumScreenOverlay(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Default.EmojiEvents,
+                                imageVector = ImageVector.vectorResource(R.drawable.ic_trophy),
                                 contentDescription = "Podium finish",
                                 tint = if (hud.position == 1) AmberGold else FlameOrange,
                                 modifier = Modifier.size(30.dp)

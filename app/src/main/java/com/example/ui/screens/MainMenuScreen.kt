@@ -20,15 +20,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,12 +32,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.game.model.InputMode
 import com.example.game.model.PlayerProfile
 import com.example.game.model.TrackId
@@ -142,7 +140,7 @@ fun MainMenuScreen(
                     TarmacSecondaryButton(
                         text = "Career",
                         onClick = onOpenCareer,
-                        icon = Icons.Default.EmojiEvents,
+                        icon = ImageVector.vectorResource(R.drawable.ic_trophy),
                         horizontalPadding = 10.dp,
                         modifier = Modifier.weight(1f),
                         testTag = "menu_career_button"
@@ -150,7 +148,7 @@ fun MainMenuScreen(
                     TarmacSecondaryButton(
                         text = "LAN",
                         onClick = onOpenLan,
-                        icon = Icons.Default.Wifi,
+                        icon = ImageVector.vectorResource(R.drawable.ic_wifi),
                         horizontalPadding = 10.dp,
                         modifier = Modifier.weight(1f),
                         testTag = "menu_lan_button"
@@ -194,7 +192,7 @@ fun MainMenuScreen(
                     TarmacSecondaryButton(
                         text = "Exit",
                         onClick = onExitClick,
-                        icon = Icons.AutoMirrored.Filled.ExitToApp,
+                        icon = ImageVector.vectorResource(R.drawable.ic_exit),
                         destructive = true,
                         horizontalPadding = 10.dp,
                         modifier = Modifier.weight(1f),
@@ -223,7 +221,9 @@ fun MainMenuScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = if (inputMode == InputMode.GAMEPAD) Icons.Default.Gamepad else Icons.Default.TouchApp,
+                    imageVector = ImageVector.vectorResource(
+                        if (inputMode == InputMode.GAMEPAD) R.drawable.ic_gamepad else R.drawable.ic_touch
+                    ),
                     contentDescription = "Active input mode",
                     tint = FlameOrange,
                     modifier = Modifier.size(16.dp)

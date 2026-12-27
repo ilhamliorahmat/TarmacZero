@@ -24,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,8 +40,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.game.model.DiscoveredHost
 import com.example.game.model.LanConnectionState
 import com.example.game.model.LanRole
@@ -167,7 +169,7 @@ fun LanLobbyScreen(
                             TarmacPrimaryButton(
                                 text = "Host Lobby",
                                 onClick = { onHostLobby(TrackId.SUNLINE_OVAL) },
-                                icon = Icons.Default.Wifi,
+                                icon = ImageVector.vectorResource(R.drawable.ic_wifi),
                                 modifier = Modifier.fillMaxWidth(),
                                 testTag = "lan_host_button"
                             )
