@@ -1,0 +1,6 @@
+{
+  "name": "TarmacZero",
+  "description": "3D procedural low-poly arcade racing game with Bluetooth controller support, local Wi-Fi LAN multiplayer, career circuits, and upgrade garage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

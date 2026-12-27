@@ -1,0 +1,642 @@
+package com.example.game.engine
+
+import android.content.Context
+import com.example.game.data.PlayerProgressRepository
+import com.example.game.input.InputManager
+import com.example.game.model.CarPalettes
+import com.example.game.model.CarRenderState
+import com.example.game.model.DiscoveredHost
+import com.example.game.model.LanUiState
+import com.example.game.model.LobbyPlayer
+import com.example.game.model.MinimapCarDot
+import com.example.game.model.PlayerProfile
+import com.example.game.model.RaceHudSnapshot
+import com.example.game.model.RacePhase
+import com.example.game.model.RaceResultEntry
+import com.example.game.model.RenderMode
+import com.example.game.model.RenderSnapshot
+import com.example.game.model.ScreenRoute
+import com.example.game.model.TrackId
+import com.example.game.model.UpgradeType
+import com.example.game.net.LanPacket
+import com.example.game.net.LanSessionManager
+import com.example.game.physics.CarAiController
+import com.example.game.physics.CarPhysicsState
+import com.example.game.physics.VehiclePhysics
+import com.example.game.physics.VehicleTuning
+import com.example.game.track.TrackDefinition
+import com.example.game.track.TrackGenerator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
+
+class GameEngine(context: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val repository = PlayerProgressRepository(context.applicationContext)
+
+    val inputManager = InputManager(onPauseToggle = { togglePause() })
+
+    private val _screen = MutableStateFlow(ScreenRoute.MAIN_MENU)
+    val screen: StateFlow<ScreenRoute> = _screen.asStateFlow()
+
+    private val _profile = MutableStateFlow(PlayerProfile())
+    val profile: StateFlow<PlayerProfile> = _profile.asStateFlow()
+
+    private val _hud = MutableStateFlow(RaceHudSnapshot())
+    val hud: StateFlow<RaceHudSnapshot> = _hud.asStateFlow()
+
+    private val _garageYawDeg = MutableStateFlow(30f)
+    @Volatile private var garageDragging = false
+    @Volatile private var garageAutoYaw = 30f
+
+    // Shared lock-free snapshot read by OpenGL ES 3.0 GLThread
+    val renderSnapshotRef = AtomicReference(RenderSnapshot())
+
+    val lanManager = LanSessionManager(
+        context = context.applicationContext,
+        onRemoteState = { state -> handleRemoteStatePacket(state) },
+        onRaceStart = { startPacket, lobbyPlayers, myPlayerId, isHost ->
+            scope.launch {
+                startLanRace(startPacket, lobbyPlayers, myPlayerId, isHost)
+            }
+        },
+        onPeerDisconnected = { pid -> handlePeerDisconnected(pid) },
+        onHostLost = { reason ->
+            scope.launch {
+                _hud.update { it.copy(lanStatusBanner = reason) }
+                if (_screen.value == ScreenRoute.RACING) {
+                    exitToMenu()
+                }
+            }
+        }
+    )
+
+    val lanState: StateFlow<LanUiState> = lanManager.uiState
+
+    // Simulation state (accessed on simulation loop or synchronized via simLock)
+    private val simLock = Any()
+    private var activeTrack: TrackDefinition = TrackGenerator.getTrack(TrackId.SUNLINE_OVAL)
+    private val activeCars = mutableListOf<CarPhysicsState>()
+    private val aiControllers = mutableMapOf<Int, CarAiController>()
+    private var localCarId: Int = 0
+    private var isLanRace: Boolean = false
+    private var isLanHost: Boolean = false
+    private var racePhase: RacePhase = RacePhase.IDLE
+    private var countdownRemainingMs: Long = 0L
+    private var totalRaceElapsedMs: Long = 0L
+    private var creditsEarnedThisRace: Int = 0
+    private var resultRecorded: Boolean = false
+    private var menuTimeSec: Float = 0f
+
+    private var simJob: Job? = null
+
+    init {
+        inputManager.hasConnectedGamepad()
+        scope.launch {
+            repository.profileFlow.collect { p ->
+                _profile.value = p
+                if (_screen.value == ScreenRoute.LAN_LOBBY) {
+                    lanManager.updateHostProfile(p)
+                }
+                synchronized(simLock) {
+                    activeCars.firstOrNull { it.isLocalPlayer }?.let { local ->
+                        local.name = p.driverName
+                        local.bodyColorArgb = p.bodyColorArgb
+                        local.accentColorArgb = p.accentColorArgb
+                        local.tuning = VehicleTuning.fromUpgrades(p.upgrades)
+                    }
+                }
+            }
+        }
+        setupMenuPreviewCars()
+        startSimulationLoop()
+    }
+
+    private fun setupMenuPreviewCars() {
+        synchronized(simLock) {
+            activeTrack = TrackGenerator.getTrack(TrackId.SUNLINE_OVAL)
+            activeCars.clear()
+            aiControllers.clear()
+            val p = _profile.value
+            val playerCar = CarPhysicsState(
+                id = 0,
+                name = p.driverName,
+                bodyColorArgb = p.bodyColorArgb,
+                accentColorArgb = p.accentColorArgb,
+                isLocalPlayer = true,
+                isAi = false,
+                isRemote = false,
+                tuning = VehicleTuning.fromUpgrades(p.upgrades)
+            )
+            playerCar.resetOnGrid(activeTrack, 0)
+            activeCars.add(playerCar)
+
+            for (i in 0 until 3) {
+                val (body, accent) = CarPalettes.aiColors[i]
+                val ai = CarPhysicsState(
+                    id = i + 1,
+                    name = CarPalettes.aiNames[i],
+                    bodyColorArgb = body,
+                    accentColorArgb = accent,
+                    isLocalPlayer = false,
+                    isAi = true,
+                    isRemote = false,
+                    tuning = VehicleTuning.forAi(0.92f)
+                )
+                ai.resetOnGrid(activeTrack, i + 1)
+                activeCars.add(ai)
+            }
+            localCarId = 0
+            racePhase = RacePhase.IDLE
+        }
+        publishRenderSnapshot()
+    }
+
+    fun navigateTo(route: ScreenRoute) {
+        if (route == ScreenRoute.LAN_LOBBY) {
+            lanManager.refreshLocalIp()
+        } else if (_screen.value == ScreenRoute.LAN_LOBBY && route != ScreenRoute.RACING) {
+            lanManager.leaveSession()
+        }
+        _screen.value = route
+        publishRenderSnapshot()
+    }
+
+    fun onGarageDrag(deltaX: Float) {
+        garageDragging = true
+        garageAutoYaw = (garageAutoYaw + deltaX * 0.45f) % 360f
+        _garageYawDeg.value = garageAutoYaw
+    }
+
+    fun onGarageDragEnd() {
+        garageDragging = false
+    }
+
+    fun startSinglePlayerRace(trackId: TrackId) {
+        lanManager.leaveSession()
+        val p = _profile.value
+        synchronized(simLock) {
+            isLanRace = false
+            isLanHost = false
+            activeTrack = TrackGenerator.getTrack(trackId)
+            activeCars.clear()
+            aiControllers.clear()
+
+            localCarId = 0
+            val playerCar = CarPhysicsState(
+                id = 0,
+                name = p.driverName,
+                bodyColorArgb = p.bodyColorArgb,
+                accentColorArgb = p.accentColorArgb,
+                isLocalPlayer = true,
+                isAi = false,
+                isRemote = false,
+                tuning = VehicleTuning.fromUpgrades(p.upgrades)
+            )
+            playerCar.resetOnGrid(activeTrack, 0)
+            activeCars.add(playerCar)
+
+            val laneOffsets = listOf(-0.6f, 0.55f, -0.15f)
+            for (i in 0 until 3) {
+                val (body, accent) = CarPalettes.aiColors[i]
+                val skill = when (trackId) {
+                    TrackId.SUNLINE_OVAL -> 0.88f + i * 0.04f
+                    TrackId.RIDGE_SWITCHBACK -> 0.86f + i * 0.045f
+                }
+                val ai = CarPhysicsState(
+                    id = i + 1,
+                    name = CarPalettes.aiNames[i],
+                    bodyColorArgb = body,
+                    accentColorArgb = accent,
+                    isLocalPlayer = false,
+                    isAi = true,
+                    isRemote = false,
+                    tuning = VehicleTuning.forAi(skill)
+                )
+                ai.resetOnGrid(activeTrack, i + 1)
+                activeCars.add(ai)
+                aiControllers[ai.id] = CarAiController(i, laneOffsets[i])
+            }
+
+            racePhase = RacePhase.COUNTDOWN
+            countdownRemainingMs = 3000L
+            totalRaceElapsedMs = 0L
+            creditsEarnedThisRace = 0
+            resultRecorded = false
+        }
+        inputManager.clearTouchControls()
+        _screen.value = ScreenRoute.RACING
+        publishHudSnapshot()
+        publishRenderSnapshot()
+    }
+
+    private fun startLanRace(
+        startPacket: LanPacket.Start,
+        lobbyPlayers: List<LobbyPlayer>,
+        myPlayerId: Int,
+        isHost: Boolean
+    ) {
+        val trackId = TrackId.fromId(startPacket.trackId)
+        val p = _profile.value
+        val slotMap = startPacket.gridSlots.toMap()
+
+        synchronized(simLock) {
+            isLanRace = true
+            isLanHost = isHost
+            activeTrack = TrackGenerator.getTrack(trackId)
+            activeCars.clear()
+            aiControllers.clear()
+            localCarId = myPlayerId
+
+            lobbyPlayers.sortedBy { slotMap[it.playerId] ?: it.slot }.forEachIndexed { idx, lp ->
+                val isLocal = lp.playerId == myPlayerId
+                val isHostOwnedAi = lp.isAi && isHost
+                val isRemote = !isLocal && !isHostOwnedAi
+                val tuning = when {
+                    isLocal -> VehicleTuning.fromUpgrades(p.upgrades)
+                    lp.isAi -> VehicleTuning.forAi(0.89f + (idx % 3) * 0.035f)
+                    else -> VehicleTuning.fromUpgrades(p.upgrades)
+                }
+                val car = CarPhysicsState(
+                    id = lp.playerId,
+                    name = lp.name,
+                    bodyColorArgb = lp.bodyColorArgb,
+                    accentColorArgb = lp.accentColorArgb,
+                    isLocalPlayer = isLocal,
+                    isAi = isHostOwnedAi,
+                    isRemote = isRemote,
+                    tuning = tuning
+                )
+                car.resetOnGrid(activeTrack, slotMap[lp.playerId] ?: idx)
+                activeCars.add(car)
+                if (isHostOwnedAi) {
+                    aiControllers[car.id] = CarAiController(idx, if (idx % 2 == 0) -0.45f else 0.45f)
+                }
+            }
+
+            racePhase = RacePhase.COUNTDOWN
+            countdownRemainingMs = startPacket.countdownMs.toLong().coerceIn(2000L, 4000L)
+            totalRaceElapsedMs = 0L
+            creditsEarnedThisRace = 0
+            resultRecorded = false
+        }
+
+        lanManager.attachRaceStateSupplier { buildLocalLanStatePackets() }
+        inputManager.clearTouchControls()
+        _screen.value = ScreenRoute.RACING
+        publishHudSnapshot()
+        publishRenderSnapshot()
+    }
+
+    private fun buildLocalLanStatePackets(): List<LanPacket.State> {
+        synchronized(simLock) {
+            return activeCars.filter { it.isLocalPlayer || (it.isAi && isLanHost) }.map { car ->
+                LanPacket.State(
+                    playerId = car.id,
+                    sequenceNum = 0,
+                    x = car.x,
+                    y = car.y,
+                    z = car.z,
+                    headingYaw = car.headingYaw,
+                    speed = car.signedSpeed,
+                    wheelSteer = car.wheelSteer,
+                    lap = car.lap,
+                    raceProgress = car.raceProgress,
+                    finished = car.finished
+                )
+            }
+        }
+    }
+
+    private fun handleRemoteStatePacket(st: LanPacket.State) {
+        synchronized(simLock) {
+            val car = activeCars.firstOrNull { it.id == st.playerId && it.isRemote } ?: return
+            car.netTargetX = st.x
+            car.netTargetY = st.y
+            car.netTargetZ = st.z
+            car.netTargetYaw = st.headingYaw
+            car.netTargetSpeed = st.speed
+            car.netTargetSteer = st.wheelSteer
+            car.lap = st.lap
+            car.raceProgress = st.raceProgress
+            car.finished = st.finished
+            car.remoteConnected = true
+            car.netLastPacketTimeMs = System.currentTimeMillis()
+        }
+    }
+
+    private fun handlePeerDisconnected(playerId: Int) {
+        synchronized(simLock) {
+            activeCars.firstOrNull { it.id == playerId }?.remoteConnected = false
+        }
+    }
+
+    fun togglePause() {
+        if (_screen.value != ScreenRoute.RACING) return
+        synchronized(simLock) {
+            if (isLanRace) {
+                // Keep simulation running in LAN races; just toggle menu UI via pause flag if desired
+                racePhase = when (racePhase) {
+                    RacePhase.RACING -> RacePhase.PAUSED
+                    RacePhase.PAUSED -> RacePhase.RACING
+                    else -> racePhase
+                }
+            } else {
+                racePhase = when (racePhase) {
+                    RacePhase.RACING -> RacePhase.PAUSED
+                    RacePhase.PAUSED -> RacePhase.RACING
+                    else -> racePhase
+                }
+            }
+        }
+        inputManager.clearTouchControls()
+        publishHudSnapshot()
+    }
+
+    fun restartRace() {
+        if (isLanRace) {
+            exitToMenu()
+        } else {
+            startSinglePlayerRace(activeTrack.trackId)
+        }
+    }
+
+    fun exitToMenu() {
+        inputManager.clearTouchControls()
+        if (isLanRace) {
+            lanManager.leaveSession()
+        }
+        isLanRace = false
+        isLanHost = false
+        setupMenuPreviewCars()
+        _screen.value = ScreenRoute.MAIN_MENU
+        publishHudSnapshot()
+    }
+
+    fun setCarColors(bodyArgb: Int, accentArgb: Int) {
+        scope.launch {
+            repository.setCarColors(bodyArgb, accentArgb)
+        }
+    }
+
+    fun updateDriverName(name: String) {
+        scope.launch {
+            repository.updateDriverName(name)
+        }
+    }
+
+    fun purchaseUpgrade(type: UpgradeType) {
+        scope.launch {
+            repository.purchaseUpgrade(type)
+        }
+    }
+
+    fun unlockTrack(trackId: TrackId) {
+        scope.launch {
+            repository.unlockTrack(trackId)
+        }
+    }
+
+    fun hostLanLobby(trackId: TrackId) {
+        lanManager.startHost(_profile.value, trackId)
+    }
+
+    fun startLanDiscovery() {
+        lanManager.startDiscovery()
+    }
+
+    fun joinLanByIp(ip: String, port: Int) {
+        lanManager.joinHost(ip, port, _profile.value)
+    }
+
+    fun joinDiscoveredHost(host: DiscoveredHost) {
+        lanManager.joinDiscoveredHost(host, _profile.value)
+    }
+
+    private fun startSimulationLoop() {
+        simJob?.cancel()
+        simJob = scope.launch {
+            val fixedDt = 1f / 60f
+            val fixedStepNanos = 16_666_667L
+            var accumulatorNs = 0L
+            var lastTimeNs = System.nanoTime()
+            var hudCounter = 0
+
+            while (isActive) {
+                val nowNs = System.nanoTime()
+                val elapsedNs = (nowNs - lastTimeNs).coerceIn(0L, 100_000_000L)
+                lastTimeNs = nowNs
+                accumulatorNs += elapsedNs
+
+                while (accumulatorNs >= fixedStepNanos) {
+                    stepSimulation(fixedDt)
+                    accumulatorNs -= fixedStepNanos
+                }
+
+                publishRenderSnapshot()
+                hudCounter++
+                if (hudCounter >= 2) { // ~30 Hz HUD update
+                    hudCounter = 0
+                    publishHudSnapshot()
+                }
+                delay(12L)
+            }
+        }
+    }
+
+    private fun stepSimulation(dt: Float) {
+        menuTimeSec += dt
+        if (_screen.value == ScreenRoute.GARAGE && !garageDragging) {
+            garageAutoYaw = (garageAutoYaw + 26f * dt) % 360f
+            _garageYawDeg.value = garageAutoYaw
+        }
+
+        if (_screen.value != ScreenRoute.RACING) return
+
+        val playerInput = inputManager.pollControlInput()
+        var finishToRecord: Triple<TrackId, Int, Pair<Long?, Int>>? = null
+
+        synchronized(simLock) {
+            val frozenByPause = racePhase == RacePhase.PAUSED && !isLanRace
+            if (frozenByPause) return
+
+            if (racePhase == RacePhase.COUNTDOWN) {
+                countdownRemainingMs -= (dt * 1000f).toLong()
+                if (countdownRemainingMs <= 0L) {
+                    countdownRemainingMs = 0L
+                    racePhase = RacePhase.RACING
+                }
+            }
+
+            val allowMovement = racePhase == RacePhase.RACING || racePhase == RacePhase.FINISHED
+            if (racePhase == RacePhase.RACING) {
+                totalRaceElapsedMs += (dt * 1000f).toLong()
+            }
+
+            val localCar = activeCars.firstOrNull { it.isLocalPlayer }
+            for (car in activeCars) {
+                val input = when {
+                    car.isLocalPlayer -> if (racePhase == RacePhase.PAUSED) {
+                        com.example.game.model.ControlInput(brake = 0.2f)
+                    } else playerInput
+                    car.isAi -> aiControllers[car.id]?.computeInput(
+                        car = car,
+                        track = activeTrack,
+                        playerRaceProgress = localCar?.raceProgress,
+                        allCars = activeCars
+                    ) ?: com.example.game.model.ControlInput()
+                    else -> com.example.game.model.ControlInput()
+                }
+
+                VehiclePhysics.step(
+                    car = car,
+                    input = input,
+                    track = activeTrack,
+                    dt = dt,
+                    totalRaceMs = totalRaceElapsedMs,
+                    targetLaps = activeTrack.trackId.laps,
+                    allowMovement = allowMovement
+                )
+            }
+
+            VehiclePhysics.resolveCarCollisions(activeCars)
+
+            if (localCar != null && localCar.finished && !resultRecorded) {
+                resultRecorded = true
+                racePhase = RacePhase.FINISHED
+                val sorted = activeCars.sortedByDescending { it.raceProgress }
+                val place = (sorted.indexOfFirst { it.id == localCar.id } + 1).coerceAtLeast(1)
+                creditsEarnedThisRace = activeTrack.trackId.rewardForPlace(place)
+                finishToRecord = Triple(activeTrack.trackId, place, localCar.bestLapMs to creditsEarnedThisRace)
+            }
+        }
+
+        finishToRecord?.let { (trackId, place, lapAndReward) ->
+            scope.launch {
+                repository.recordRaceResult(trackId, place, lapAndReward.first, lapAndReward.second)
+            }
+        }
+    }
+
+    private fun publishRenderSnapshot() {
+        val currentScreen = _screen.value
+        val p = _profile.value
+        val mode = when (currentScreen) {
+            ScreenRoute.GARAGE -> RenderMode.GARAGE_PREVIEW
+            ScreenRoute.RACING -> RenderMode.RACE_CHASE
+            else -> RenderMode.MENU_ORBIT
+        }
+        val carsCopy = synchronized(simLock) {
+            activeCars.filter { it.remoteConnected }.map { c ->
+                CarRenderState(
+                    id = c.id,
+                    name = c.name,
+                    bodyColorArgb = c.bodyColorArgb,
+                    accentColorArgb = c.accentColorArgb,
+                    x = c.x,
+                    y = c.y,
+                    z = c.z,
+                    headingYaw = c.headingYaw,
+                    pitch = c.pitch,
+                    roll = c.roll,
+                    wheelSteer = c.wheelSteer,
+                    wheelSpin = c.wheelSpin,
+                    speedMps = c.speedMps(),
+                    braking = c.braking,
+                    drifting = c.drifting,
+                    isLocalPlayer = c.isLocalPlayer,
+                    isRemote = c.isRemote,
+                    lap = c.lap,
+                    raceProgress = c.raceProgress
+                )
+            }
+        }
+        renderSnapshotRef.set(
+            RenderSnapshot(
+                mode = mode,
+                trackId = activeTrack.trackId,
+                cars = carsCopy,
+                focusCarId = localCarId,
+                garageYawDeg = _garageYawDeg.value,
+                garageBodyColorArgb = p.bodyColorArgb,
+                garageAccentColorArgb = p.accentColorArgb,
+                menuTimeSec = menuTimeSec
+            )
+        )
+    }
+
+    private fun publishHudSnapshot() {
+        val snap = synchronized(simLock) {
+            val local = activeCars.firstOrNull { it.isLocalPlayer }
+            val sorted = activeCars.filter { it.remoteConnected }.sortedByDescending { it.raceProgress }
+            val pos = if (local != null) (sorted.indexOfFirst { it.id == local.id } + 1).coerceAtLeast(1) else 1
+            val minimapDots = sorted.map { car ->
+                val (nx, nz) = activeTrack.normalizeWorldToMinimap(car.x, car.z)
+                MinimapCarDot(
+                    id = car.id,
+                    nx = nx,
+                    nz = nz,
+                    colorArgb = car.bodyColorArgb,
+                    isLocalPlayer = car.isLocalPlayer
+                )
+            }
+            val results = if (racePhase == RacePhase.FINISHED) {
+                sorted.mapIndexed { idx, car ->
+                    RaceResultEntry(
+                        carId = car.id,
+                        name = car.name,
+                        place = idx + 1,
+                        bodyColorArgb = car.bodyColorArgb,
+                        isLocalPlayer = car.isLocalPlayer,
+                        isAi = car.isAi,
+                        finished = car.finished,
+                        totalTimeMs = if (car.finished) car.finishTimeMs else totalRaceElapsedMs,
+                        bestLapMs = car.bestLapMs
+                    )
+                }
+            } else {
+                emptyList()
+            }
+            RaceHudSnapshot(
+                phase = racePhase,
+                trackId = activeTrack.trackId,
+                isLanRace = isLanRace,
+                countdownValue = ((countdownRemainingMs + 999L) / 1000L).toInt().coerceIn(0, 3),
+                speedKmh = ((local?.speedMps() ?: 0f) * 3.6f).toInt(),
+                maxSpeedKmh = ((local?.tuning?.maxForwardSpeedMps ?: 45f) * 3.6f).toInt(),
+                lap = local?.lap ?: 1,
+                totalLaps = activeTrack.trackId.laps,
+                position = pos,
+                totalCars = sorted.size.coerceAtLeast(1),
+                currentLapMs = local?.currentLapElapsedMs ?: 0L,
+                bestLapMs = local?.bestLapMs,
+                totalRaceMs = totalRaceElapsedMs,
+                wrongWay = local?.wrongWay ?: false,
+                drifting = local?.drifting ?: false,
+                inputMode = inputManager.inputMode.value,
+                gamepadName = inputManager.gamepadName.value,
+                creditsEarned = creditsEarnedThisRace,
+                minimapCars = minimapDots,
+                results = results
+            )
+        }
+        _hud.value = snap
+    }
+
+    fun release() {
+        simJob?.cancel()
+        lanManager.release()
+        scope.cancel()
+    }
+}

@@ -1,0 +1,174 @@
+package com.example.game.track
+
+import com.example.game.model.TrackId
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+object TrackGenerator {
+
+    private val trackCache = mutableMapOf<TrackId, TrackDefinition>()
+
+    fun getTrack(trackId: TrackId): TrackDefinition =
+        trackCache.getOrPut(trackId) { buildTrack(trackId) }
+
+    private fun controlPointsFor(trackId: TrackId): List<Vec3> = when (trackId) {
+        TrackId.SUNLINE_OVAL -> listOf(
+            // Wide high-speed sweeper oval with gentle hill on back straight
+            Vec3(0f, 0f, 0f),
+            Vec3(0f, 0f, 65f),
+            Vec3(18f, 0.4f, 120f),
+            Vec3(68f, 1.5f, 145f),
+            Vec3(122f, 2.2f, 120f),
+            Vec3(145f, 2.6f, 62f),
+            Vec3(140f, 1.8f, -10f),
+            Vec3(112f, 0.6f, -68f),
+            Vec3(60f, 0.0f, -92f),
+            Vec3(14f, 0.0f, -64f)
+        )
+        TrackId.RIDGE_SWITCHBACK -> listOf(
+            // Technical twisty circuit with elevation climb, crest, and switchback descent
+            Vec3(0f, 0f, 0f),
+            Vec3(0f, 0.5f, 52f),
+            Vec3(26f, 3.0f, 92f),
+            Vec3(72f, 6.2f, 88f),
+            Vec3(98f, 8.8f, 124f),
+            Vec3(146f, 10.2f, 128f),
+            Vec3(172f, 8.4f, 80f),
+            Vec3(138f, 5.4f, 44f),
+            Vec3(162f, 3.8f, -4f),
+            Vec3(126f, 2.0f, -48f),
+            Vec3(72f, 1.0f, -34f),
+            Vec3(40f, 0.2f, -72f),
+            Vec3(2f, 0.0f, -54f)
+        )
+    }
+
+    private fun catmullRom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: Float): Vec3 {
+        val t2 = t * t
+        val t3 = t2 * t
+        return Vec3(
+            0.5f * ((2f * p1.x) + (-p0.x + p2.x) * t + (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 + (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3),
+            0.5f * ((2f * p1.y) + (-p0.y + p2.y) * t + (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 + (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3),
+            0.5f * ((2f * p1.z) + (-p0.z + p2.z) * t + (2f * p0.z - 5f * p1.z + 4f * p2.z - p3.z) * t2 + (-p0.z + 3f * p1.z - 3f * p2.z + p3.z) * t3)
+        )
+    }
+
+    fun buildTrack(trackId: TrackId): TrackDefinition {
+        val cp = controlPointsFor(trackId)
+        val cpCount = cp.size
+        val subdivisionsPerSegment = if (trackId == TrackId.SUNLINE_OVAL) 20 else 22
+        val rawPoints = ArrayList<Vec3>(cpCount * subdivisionsPerSegment)
+
+        for (i in 0 until cpCount) {
+            val p0 = cp[(i - 1 + cpCount) % cpCount]
+            val p1 = cp[i]
+            val p2 = cp[(i + 1) % cpCount]
+            val p3 = cp[(i + 2) % cpCount]
+            for (s in 0 until subdivisionsPerSegment) {
+                val t = s.toFloat() / subdivisionsPerSegment.toFloat()
+                rawPoints.add(catmullRom(p0, p1, p2, p3, t))
+            }
+        }
+
+        val n = rawPoints.size
+        var runningDist = 0f
+        var minX = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE
+        var maxZ = -Float.MAX_VALUE
+
+        val worldUp = Vec3(0f, 1f, 0f)
+        val samples = ArrayList<TrackSample>(n)
+
+        for (i in 0 until n) {
+            val prev = rawPoints[(i - 1 + n) % n]
+            val curr = rawPoints[i]
+            val next = rawPoints[(i + 1) % n]
+
+            if (i > 0) {
+                runningDist += (curr - prev).length()
+            }
+
+            minX = min(minX, curr.x)
+            maxX = max(maxX, curr.x)
+            minZ = min(minZ, curr.z)
+            maxZ = max(maxZ, curr.z)
+
+            val forward = (next - prev).normalized()
+            val flatForward = Vec3(forward.x, 0f, forward.z).normalized()
+            val right = Vec3(-flatForward.z, 0f, flatForward.x).normalized()
+            val up = right.cross(forward).normalized().let { u ->
+                if (u.y < 0f) u * -1f else u
+            }
+
+            // Compute local curvature sign/magnitude for AI braking anticipation
+            val d1 = Vec3(curr.x - prev.x, 0f, curr.z - prev.z).normalized()
+            val d2 = Vec3(next.x - curr.x, 0f, next.z - curr.z).normalized()
+            val dot = (d1.x * d2.x + d1.z * d2.z).coerceIn(-1f, 1f)
+            val angle = acos(dot)
+            val segLen = max(0.01f, sqrt((curr.x - prev.x) * (curr.x - prev.x) + (curr.z - prev.z) * (curr.z - prev.z)))
+            val curvature = angle / segLen
+
+            // Blend slight sanity with worldUp to avoid twist artifacts
+            val safeUp = (up * 0.85f + worldUp * 0.15f).normalized()
+            samples.add(
+                TrackSample(
+                    index = i,
+                    position = curr,
+                    forward = forward,
+                    right = right,
+                    up = safeUp,
+                    distanceFromStart = runningDist,
+                    curvature = curvature
+                )
+            )
+        }
+
+        val closingDist = (rawPoints.first() - rawPoints.last()).length()
+        val totalLength = runningDist + closingDist
+
+        val span = max(maxX - minX, maxZ - minZ).coerceAtLeast(1f)
+        val cx = (minX + maxX) * 0.5f
+        val cz = (minZ + maxZ) * 0.5f
+        val minimapPts = ArrayList<MinimapPoint>(n / 2 + 1)
+        for (i in 0 until n step 2) {
+            val p = samples[i].position
+            minimapPts.add(
+                MinimapPoint(
+                    nx = 0.5f + ((p.x - cx) / span) * 0.86f,
+                    nz = 0.5f + ((p.z - cz) / span) * 0.86f
+                )
+            )
+        }
+
+        return TrackDefinition(
+            trackId = trackId,
+            samples = samples,
+            totalLength = totalLength,
+            roadHalfWidth = trackId.roadHalfWidth,
+            minimapPoints = minimapPts,
+            minX = minX,
+            maxX = maxX,
+            minZ = minZ,
+            maxZ = maxZ
+        )
+    }
+
+    /**
+     * Smoothly blends track elevation height and longitudinal pitch for a car.
+     */
+    fun groundHeightAt(sample: TrackSample): Float = sample.position.y
+
+    fun slopePitchAt(sample: TrackSample, headingYaw: Float): Float {
+        val carFx = kotlin.math.sin(headingYaw)
+        val carFz = kotlin.math.cos(headingYaw)
+        val align = carFx * sample.forward.x + carFz * sample.forward.z
+        val slopeSin = sample.forward.y * align
+        return (-kotlin.math.asin(slopeSin.coerceIn(-0.45f, 0.45f)))
+    }
+
+    fun isCurvatureSharp(curvature: Float): Boolean = abs(curvature) > 0.025f
+}

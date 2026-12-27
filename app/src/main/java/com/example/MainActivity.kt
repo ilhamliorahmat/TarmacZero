@@ -1,0 +1,239 @@
+package com.example
+
+import android.app.ActivityManager
+import android.content.Context
+import android.opengl.GLSurfaceView
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.game.engine.GameEngine
+import com.example.game.model.RacePhase
+import com.example.game.model.ScreenRoute
+import com.example.game.render.GlRaceRenderer
+import com.example.ui.garage.GarageScreen
+import com.example.ui.hud.PauseMenuOverlay
+import com.example.ui.hud.PodiumScreenOverlay
+import com.example.ui.hud.RaceHudOverlay
+import com.example.ui.lobby.LanLobbyScreen
+import com.example.ui.screens.CareerScreen
+import com.example.ui.screens.MainMenuScreen
+import com.example.ui.theme.AsphaltWhite
+import com.example.ui.theme.FlameOrange
+import com.example.ui.theme.TarmacDeep
+import com.example.ui.theme.TarmacZeroTheme
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var gameEngine: GameEngine
+    private var glSurfaceView: GLSurfaceView? = null
+    private var supportsGles3 = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        enableEdgeToEdge()
+
+        val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        supportsGles3 = (activityManager?.deviceConfigurationInfo?.reqGlEsVersion ?: 0) >= 0x30000
+
+        gameEngine = GameEngine(applicationContext)
+
+        setContent {
+            TarmacZeroTheme {
+                TarmacZeroApp(
+                    gameEngine = gameEngine,
+                    supportsGles3 = supportsGles3,
+                    onGlViewCreated = { glSurfaceView = it }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        glSurfaceView?.onResume()
+        gameEngine.inputManager.hasConnectedGamepad()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        glSurfaceView?.onPause()
+        gameEngine.inputManager.clearTouchControls()
+    }
+
+    override fun onDestroy() {
+        gameEngine.release()
+        super.onDestroy()
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (gameEngine.inputManager.onGenericMotionEvent(event)) {
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (gameEngine.inputManager.onKeyDown(keyCode, event)) {
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (gameEngine.inputManager.onKeyUp(keyCode, event)) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+}
+
+@Composable
+private fun TarmacZeroApp(
+    gameEngine: GameEngine,
+    supportsGles3: Boolean,
+    onGlViewCreated: (GLSurfaceView) -> Unit
+) {
+    val screen by gameEngine.screen.collectAsStateWithLifecycle()
+    val profile by gameEngine.profile.collectAsStateWithLifecycle()
+    val hud by gameEngine.hud.collectAsStateWithLifecycle()
+    val lanState by gameEngine.lanState.collectAsStateWithLifecycle()
+    val inputMode by gameEngine.inputManager.inputMode.collectAsStateWithLifecycle()
+    val gamepadName by gameEngine.inputManager.gamepadName.collectAsStateWithLifecycle()
+
+    DisposableEffect(Unit) {
+        onDispose {
+            gameEngine.lanManager.leaveSession()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TarmacDeep)
+    ) {
+        if (supportsGles3) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    GLSurfaceView(ctx).apply {
+                        setEGLContextClientVersion(3)
+                        preserveEGLContextOnPause = true
+                        setRenderer(GlRaceRenderer(gameEngine.renderSnapshotRef))
+                        renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                        onGlViewCreated(this)
+                    }
+                }
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                    Text(
+                        text = "OpenGL ES 3.0 Required",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = FlameOrange
+                    )
+                    Text(
+                        text = "This device does not report OpenGL ES 3.0 support needed for 3D rendering.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = AsphaltWhite
+                    )
+                }
+            }
+        }
+
+        when (screen) {
+            ScreenRoute.MAIN_MENU -> {
+                MainMenuScreen(
+                    profile = profile,
+                    inputMode = inputMode,
+                    gamepadName = gamepadName,
+                    onQuickRace = {
+                        val unlocked = com.example.game.model.TrackId.SUNLINE_OVAL
+                        gameEngine.startSinglePlayerRace(unlocked)
+                    },
+                    onOpenCareer = { gameEngine.navigateTo(ScreenRoute.CAREER) },
+                    onOpenLan = { gameEngine.navigateTo(ScreenRoute.LAN_LOBBY) },
+                    onOpenGarage = { gameEngine.navigateTo(ScreenRoute.GARAGE) }
+                )
+            }
+            ScreenRoute.CAREER -> {
+                CareerScreen(
+                    profile = profile,
+                    onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
+                    onStartTrack = { gameEngine.startSinglePlayerRace(it) },
+                    onUnlockTrack = { gameEngine.unlockTrack(it) }
+                )
+            }
+            ScreenRoute.GARAGE -> {
+                GarageScreen(
+                    profile = profile,
+                    onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
+                    onDragCar = { gameEngine.onGarageDrag(it) },
+                    onDragCarEnd = { gameEngine.onGarageDragEnd() },
+                    onSelectColors = { body, accent -> gameEngine.setCarColors(body, accent) },
+                    onPurchaseUpgrade = { gameEngine.purchaseUpgrade(it) },
+                    onUpdateDriverName = { gameEngine.updateDriverName(it) }
+                )
+            }
+            ScreenRoute.LAN_LOBBY -> {
+                LanLobbyScreen(
+                    profile = profile,
+                    lanState = lanState,
+                    onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
+                    onHostLobby = { gameEngine.hostLanLobby(it) },
+                    onSelectTrack = { gameEngine.lanManager.selectHostTrack(it) },
+                    onSetAiFill = { gameEngine.lanManager.setAiFill(it) },
+                    onStartDiscovery = { gameEngine.startLanDiscovery() },
+                    onJoinDiscovered = { gameEngine.joinDiscoveredHost(it) },
+                    onJoinManual = { ip, port -> gameEngine.joinLanByIp(ip, port) },
+                    onStartRace = { gameEngine.lanManager.broadcastStartRace() },
+                    onLeaveLobby = { gameEngine.lanManager.leaveSession() }
+                )
+            }
+            ScreenRoute.RACING -> {
+                RaceHudOverlay(
+                    hud = hud,
+                    inputManager = gameEngine.inputManager,
+                    onPauseClick = { gameEngine.togglePause() }
+                )
+                if (hud.phase == RacePhase.PAUSED) {
+                    PauseMenuOverlay(
+                        isLanRace = hud.isLanRace,
+                        onResume = { gameEngine.togglePause() },
+                        onRestart = { gameEngine.restartRace() },
+                        onExitToMenu = { gameEngine.exitToMenu() }
+                    )
+                } else if (hud.phase == RacePhase.FINISHED) {
+                    PodiumScreenOverlay(
+                        hud = hud,
+                        onRaceAgain = { gameEngine.restartRace() },
+                        onExitToMenu = { gameEngine.exitToMenu() }
+                    )
+                }
+            }
+        }
+    }
+}
