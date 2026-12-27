@@ -1,0 +1,71 @@
+# TarmacZero
+
+3D procedural low-poly arcade racing game built with Kotlin, Jetpack Compose, Material 3, and OpenGL ES 3.0. Zero external 3D asset files.
+
+**Current Version:** `0.1.0.0 (Beta)`
+
+## Features
+
+- **Procedural OpenGL ES 3.0 Renderer:** Custom single-context `GLSurfaceView` hosted inside Compose `AndroidView`, switching cleanly between Menu Orbit, Garage Turntable, and Race Chase modes. All geometry (cars, rotating steered wheels, rear wing, road ribbon, curbs, guardrails, start/finish gantry, trees, light pylons, and terrain skirts) is generated in Kotlin `FloatArray` buffers with flat vertex normals, hemisphere ambient lighting, directional sun diffuse, brake-light emissive glow, and horizon fog.
+- **Dual Procedural Circuits & Career Progression:** Race 3-lap events across **Sunline Sweeper** (wide high-speed oval circuit with a gentle back-straight rise) and **Ridge Switchback** (technical twisty circuit with elevation climbs, crests, and switchback descents). Unlock circuits and track best lap times and best finish positions using race credits.
+- **60 Hz Arcade-Sim Vehicle Physics & AI Rivals:** Fixed-timestep simulation featuring torque-curved acceleration, speed-sensitive steering, lateral grip decomposition with handbrake drift slip, visual body pitch/roll, slope alignment, track boundary bounce/friction, car-to-car bump resolution, wrong-way detection, and 3 waypoint-following AI rivals with corner anticipation and subtle rubber-banding.
+- **Dual Input Controls (Bluetooth Gamepad + Touch Fallback):** Supports Android `KeyEvent` and `MotionEvent` (`SOURCE_JOYSTICK` / `SOURCE_GAMEPAD`): Left Stick or D-pad for steering, R2/RT (`AXIS_RTRIGGER` / `AXIS_GAS` / `R1` / `R2`) for throttle, L2/LT (`AXIS_LTRIGGER` / `AXIS_BRAKE` / `L1` / `L2`) for brake/reverse, A/Cross for handbrake/drift, and Start/Select for pause. Automatically displays clean landscape Compose touch controls (`Left`, `Right`, `Drift`, `Brk`, `Gas`) when no gamepad is actively driving.
+- **Interactive 3D Garage & Local Persistence:** Persists driver tag, credits, unlocked circuits, best lap times, best finishes, car body/accent colors, and upgrades locally via Jetpack DataStore (`Preferences DataStore`). Features a drag-to-rotate live 3D car preview, 8 body paints, 6 stripe accents, and performance upgrades (levels 1 to 5) for **Engine**, **Tires**, **Turbo**, and **Brakes** wired directly into physics tuning.
+- **Local Wi-Fi / Hotspot LAN Multiplayer (2 to 4 Players):** Zero-config discovery via Android `NsdManager` (`_racepoc._udp.`) with `MulticastLock`, plus a manual IPv4 and port fallback in the Join screen. Host shows local IPv4, chooses the circuit, optionally fills empty slots with host-simulated AI, displays connected players with synced car colors, and launches synchronized 3-2-1-GO countdown starts.
+- **Compact Landscape HUD & Podium Results:** Displays position, lap counter, live lap timer, best lap, speedometer with RPM bar, drift and wrong-way indicators, live Canvas track minimap with colored car dots, pause overlay, and podium finish standings with credit awards.
+
+## How Physics, Tracks & LAN Work
+
+TarmacZero runs a decoupled simulation, rendering, and networking pipeline built around immutable snapshots:
+
+- **Closed Catmull-Rom Spline Tracks:** Each circuit is generated once and cached by `TrackGenerator` from closed control points with elevation coordinates. The same spline powers road/curb/guardrail mesh generation, closest-point boundary projection, slope pitch calculations, AI waypoint lookahead, and normalized minimap coordinates.
+- **Upgrade-Driven Physics Math (`VehicleTuning`):**
+  - **Engine (L1 to L5):** Scales top forward speed (`45.0 m/s` up to `60.2 m/s`, roughly `162` to `217 km/h`).
+  - **Tires (L1 to L5):** Increases lateral grip (`8.4` up to `13.0`) and steering authority (`2.45` to `3.01 rad/s`).
+  - **Turbo (L1 to L5):** Boosts acceleration curve (`22.0` up to `33.2 m/s^2`).
+  - **Brakes (L1 to L5):** Strengthens braking deceleration (`34.0` up to `52.0 m/s^2`).
+- **Host-Relayed Star UDP Protocol (`PacketCodec` & `LanSessionManager`):**
+  - All socket I/O runs off the main and GL threads on `Dispatchers.IO` (`DatagramSocket`, default UDP port `47777`, `SO_REUSEADDR`).
+  - Compact big-endian `ByteBuffer` packets carry a `TZ01` magic header, protocol version `1`, and type byte (`JOIN`, `JOIN_ACK`, `LOBBY_STATE`, `START`, `STATE`, `LEAVE`).
+  - Incoming datagrams reject invalid magic/version, truncated payloads, non-finite floats (`isFinite()`), out-of-range coordinates/speeds, and stale packets via wraparound-safe `sequenceNum` checks.
+  - Clients transmit local `STATE` packets at ~25 Hz (`40 ms`) to the host; the host relays all active peer and host-AI states to every connected client. Remote cars use linear position lerp and shortest-angle yaw lerp, with peers marked disconnected after `3000 ms` without packets.
+  - Leaving a lobby or destroying the activity unregisters NSD services, stops discovery, releases the `MulticastLock`, and closes sockets so immediate re-hosting works cleanly.
+
+## Version Naming System
+
+TarmacZero uses a 4-segment `Version.Iteration.Build.Patch (Stage)` scheme:
+
+| Segment | Meaning | When to Increment |
+| :--- | :--- | :--- |
+| **`Version`** | Major platform milestone | Fundamental system-wide architectural rewrites |
+| **`Iteration`** | Major feature milestone | Major new features or cross-platform milestones |
+| **`Build`** | Revamp milestone | Major visual, UX, or gameplay revamps |
+| **`Patch`** | Maintenance patch | Minor updates, functions, bug fixes, and documentation refinements |
+
+During active early development, builds use the **`0.1.x.x (Beta)`** track. Release builds read `versionName` from `app/build.gradle.kts`.
+
+### Recent Milestones
+
+- **`0.1.0.0 (Beta)`:** Initial open-source proof of concept for **TarmacZero** (`sensorLandscape`, custom burning-wheel-on-tarmac adaptive launcher icon). Added procedural OpenGL ES 3.0 renderer (`ShaderProgram`, `ProceduralGeometryFactory`, `GlRaceRenderer`), 2 closed-spline elevation circuits (**Sunline Sweeper** and **Ridge Switchback**), 60 Hz arcade-sim physics with drift slip and boundary collisions, 3 rubber-banding AI rivals, dual Bluetooth gamepad + automatic Compose touch controls, interactive 3D Garage with DataStore persistence and level 1 to 5 upgrades, 2 to 4 player Wi-Fi/hotspot LAN multiplayer (`_racepoc._udp.` NSD + manual IPv4 + 25 Hz binary UDP host-relayed sync), JVM core unit tests (`TarmacZeroCoreTest`), GitHub Actions signed release APK workflow, and repo-root `README.md`.
+
+## Architecture
+
+- **UI:** Jetpack Compose, Material 3, `StateFlow` / `collectAsStateWithLifecycle`, bundled local Google Fonts (`Chakra Petch`, `Inter`, `JetBrains Mono`), custom Canvas track minimap (`MainMenuScreen`, `CareerScreen`, `GarageScreen`, `LanLobbyScreen`, `RaceHudOverlay`, `PauseMenuOverlay`, `PodiumScreenOverlay`)
+- **Game Engine & Simulation:** `GameEngine` (60 Hz fixed-timestep loop + lock-free `AtomicReference<RenderSnapshot>`), `VehiclePhysics`, `CarAiController`, `TrackGenerator`, `TrackModels`, `InputManager`
+- **3D Rendering:** OpenGL ES 3.0 (`ShaderProgram`, `GlMesh`, `MeshBuilder`, `ProceduralGeometryFactory`, `GlRaceRenderer`)
+- **LAN Networking:** `PacketCodec`, `NsdDiscoveryManager`, `LanSessionManager` (host-relayed star UDP on `Dispatchers.IO`)
+- **Persistence:** Jetpack Preferences DataStore (`PlayerProgressRepository`)
+
+## Build & Test
+
+Run local unit tests:
+
+```bash
+./gradlew :app:testDebugUnitTest --tests "com.example.TarmacZeroCoreTest"
+```
+
+Build debug APK:
+
+```bash
+./gradlew :app:assembleDebug
+```
