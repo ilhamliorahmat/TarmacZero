@@ -1,0 +1,93 @@
+name: Deploy TarmacZero GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'docs/**'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Prepare GitHub Pages Site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Stage docs and inject repository release links
+        env:
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const repo = (process.env.TARGET_REPO || '').trim();
+          if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+            console.error(`::error::Unexpected repository slug: ${repo}`);
+            process.exit(1);
+          }
+
+          let appVersion = '0.1.1.0 (Beta)';
+          const gradlePath = path.join(process.cwd(), 'app', 'build.gradle.kts');
+          if (fs.existsSync(gradlePath)) {
+            const gradleText = fs.readFileSync(gradlePath, 'utf8');
+            const match = gradleText.match(/versionName\s*=\s*"([^"]+)"/);
+            if (match && match[1]) {
+              appVersion = match[1];
+            }
+          }
+
+          const srcDir = path.join(process.cwd(), 'docs');
+          const outDir = path.join(process.cwd(), '_site');
+          fs.rmSync(outDir, { recursive: true, force: true });
+          fs.cpSync(srcDir, outDir, { recursive: true });
+
+          const htmlEscapedVersion = appVersion
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+
+          const indexPath = path.join(outDir, 'index.html');
+          let html = fs.readFileSync(indexPath, 'utf8');
+          html = html
+            .replaceAll('__GITHUB_REPO__', repo)
+            .replaceAll('__APP_VERSION__', htmlEscapedVersion);
+          fs.writeFileSync(indexPath, html, 'utf8');
+
+          console.log(`Staged GitHub Pages site for ${repo} (version ${appVersion}).`);
+          EOF
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TarmacZero | Android 3D Arcade Racing</title>
+  <meta name="description" content="TarmacZero is a low-poly 3D Android arcade racing game with OpenGL ES 3.0 rendering, Bluetooth controller support, local Wi-Fi LAN multiplayer, career circuits, and an upgrade garage.">
+  <meta name="theme-color" content="#0e1318">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-repo="__GITHUB_REPO__" data-version="__APP_VERSION__">
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="wordmark" href="#top" aria-label="TarmacZero home">
+        <span class="wordmark-main">Tarmac</span><span class="wordmark-accent">Zero</span>
+      </a>
+      <nav class="header-nav" aria-label="Primary navigation">
+        <a href="#circuits">Circuits</a>
+        <a href="#systems">Systems</a>
+        <a href="#install">Install</a>
+        <a
+          class="btn btn-small btn-primary"
+          data-role="direct-download"
+          href="https://github.com/__GITHUB_REPO__/releases/download/tarmaczero-latest/tarmaczero.apk"
+          rel="noopener noreferrer"
+        >Download APK</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section id="top" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="version-line">
+            <span class="accent-bar" aria-hidden="true"></span>
+            <span class="mono" data-role="version-label">__APP_VERSION__</span>
+            <span class="sep" aria-hidden="true">|</span>
+            <span class="mono">Android 7.0+ (OpenGL ES 3.0)</span>
+          </p>
+
+          <h1 class="hero-title">
+            <span class="wordmark-main">Tarmac</span><span class="wordmark-accent">Zero</span>
+          </h1>
+
+          <p class="hero-lead">
+            A compact 3D low-poly arcade racer for Android built with Kotlin, Jetpack Compose, and OpenGL ES 3.0.
+            No external 3D asset bloat: geometry, tracks, and garage turntable are generated procedurally at runtime.
+          </p>
+
+          <div class="cta-group">
+            <a
+              class="btn btn-primary"
+              data-role="direct-download"
+              href="https://github.com/__GITHUB_REPO__/releases/download/tarmaczero-latest/tarmaczero.apk"
+              rel="noopener noreferrer"
+            >Download Latest APK</a>
+            <a
+              class="btn btn-secondary"
+              data-role="release-page"
+              href="https://github.com/__GITHUB_REPO__/releases/tag/tarmaczero-latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Release Notes</a>
+            <button type="button" class="btn btn-secondary" id="copy-link-btn" hidden>Copy Direct Link</button>
+          </div>
+
+          <p class="download-meta mono" id="release-meta" aria-live="polite">
+            Asset: tarmaczero.apk (tag: tarmaczero-latest)
+          </p>
+        </div>
+
+        <aside class="hero-frame chamfer-panel" aria-label="Gameplay media frame">
+          <div class="frame-top">
+            <span class="mono frame-label">GAMEPLAY CAPTURE</span>
+            <span class="mono frame-status">LANDSCAPE 16:9</span>
+          </div>
+          <div class="media-slot">
+            <div class="media-empty">
+              <p class="media-empty-title">Real screenshot slot</p>
+              <p class="media-empty-copy">
+                Add a real device capture at <code class="mono">docs/images/gameplay.png</code> and swap this slot to display it.
+              </p>
+            </div>
+          </div>
+          <dl class="spec-strip">
+            <div>
+              <dt>Renderer</dt>
+              <dd class="mono">GLES 3.0</dd>
+            </div>
+            <div>
+              <dt>Physics</dt>
+              <dd class="mono">60 Hz</dd>
+            </div>
+            <div>
+              <dt>LAN Grid</dt>
+              <dd class="mono">2 to 4</dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <section id="circuits" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Career Circuits</h2>
+          <p>Two closed-spline circuits generated from Catmull-Rom elevation curves, with best-lap and placement tracking stored locally on device.</p>
+        </div>
+
+        <div class="circuit-grid">
+          <article class="circuit-card chamfer-panel">
+            <div class="card-accent"></div>
+            <div class="card-body">
+              <div class="card-title-row">
+                <h3>Sunline Sweeper</h3>
+                <span class="mono tag-unlocked">Unlocked</span>
+              </div>
+              <p class="muted">Wide high-speed oval circuit with a gentle banking rise.</p>
+              <dl class="metric-row">
+                <div>
+                  <dt>Laps</dt>
+                  <dd class="mono">3</dd>
+                </div>
+                <div>
+                  <dt>Road Half-Width</dt>
+                  <dd class="mono">8.5</dd>
+                </div>
+                <div>
+                  <dt>1st Place Prize</dt>
+                  <dd class="mono amber">450 CR</dd>
+                </div>
+              </dl>
+            </div>
+          </article>
+
+          <article class="circuit-card chamfer-panel">
+            <div class="card-accent card-accent-amber"></div>
+            <div class="card-body">
+              <div class="card-title-row">
+                <h3>Ridge Switchback</h3>
+                <span class="mono tag-locked">500 CR</span>
+              </div>
+              <p class="muted">Technical twisty circuit with elevation climbs and drops.</p>
+              <dl class="metric-row">
+                <div>
+                  <dt>Laps</dt>
+                  <dd class="mono">3</dd>
+                </div>
+                <div>
+                  <dt>Road Half-Width</dt>
+                  <dd class="mono">7.4</dd>
+                </div>
+                <div>
+                  <dt>1st Place Prize</dt>
+                  <dd class="mono amber">750 CR</dd>
+                </div>
+              </dl>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="systems" class="section section-alt">
+      <div class="container systems-grid">
+        <div class="system-block">
+          <h2>Controls Built for Real Driving</h2>
+          <p class="muted">
+            Supports Bluetooth and USB controllers out of the box alongside automatic landscape touch controls when no gamepad is active.
+          </p>
+          <ul class="detail-list">
+            <li><span class="mono list-key">Steer</span> Left Stick or D-pad (adjustable sensitivity and deadzone)</li>
+            <li><span class="mono list-key">Throttle</span> R2 / RT / R1</li>
+            <li><span class="mono list-key">Brake</span> L2 / LT / L1</li>
+            <li><span class="mono list-key">Drift</span> A / Cross</li>
+            <li><span class="mono list-key">Menu Cursor</span> Virtual 2D pointer on menus and 3D garage rotation via Right Stick</li>
+          </ul>
+        </div>
+
+        <div class="system-block chamfer-panel system-panel">
+          <h2>Local Wi-Fi LAN &amp; Garage</h2>
+          <p class="muted">
+            Race 2 to 4 players on the same Wi-Fi network or mobile hotspot, with zero external matchmaking servers required.
+          </p>
+          <ul class="detail-list">
+            <li><span class="mono list-key">Discovery</span> Automatic local NSD scan (<code class="mono">_racepoc._udp.</code>)</li>
+            <li><span class="mono list-key">Fallback</span> Direct IPv4 entry on default port <code class="mono">47777</code></li>
+            <li><span class="mono list-key">AI Fill</span> Host option to fill empty grid slots with AI rivals</li>
+            <li><span class="mono list-key">Upgrades</span> Engine, Tires, Turbo, and Brakes (Levels 1 to 5)</li>
+            <li><span class="mono list-key">Paint</span> 8 body paints and 6 stripe accents on an interactive 3D turntable</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <div class="container install-grid">
+        <div>
+          <h2>Install the Beta APK</h2>
+          <p class="muted">
+            TarmacZero distributes signed release builds straight from GitHub Releases. The download button links directly to <code class="mono">tarmaczero.apk</code> under the <code class="mono">tarmaczero-latest</code> tag.
+          </p>
+          <ol class="steps-list">
+            <li>Tap <strong>Download Latest APK</strong> to save <code class="mono">tarmaczero.apk</code> on your Android device (Android 7.0+ with OpenGL ES 3.0).</li>
+            <li>Open the downloaded APK from your notifications or file manager.</li>
+            <li>If prompted, allow installation from your browser or file manager, then finish installing.</li>
+            <li>Launch TarmacZero in landscape mode with touch controls or a paired gamepad.</li>
+          </ol>
+        </div>
+
+        <div class="chamfer-panel install-box">
+          <h3>Release Links</h3>
+          <div class="install-actions">
+            <a
+              class="btn btn-primary btn-full"
+              data-role="direct-download"
+              href="https://github.com/__GITHUB_REPO__/releases/download/tarmaczero-latest/tarmaczero.apk"
+              rel="noopener noreferrer"
+            >Download tarmaczero.apk</a>
+            <a
+              class="btn btn-secondary btn-full"
+              data-role="release-page"
+              href="https://github.com/__GITHUB_REPO__/releases/tag/tarmaczero-latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >View Release Page</a>
+            <a
+              class="btn btn-secondary btn-full"
+              data-role="repo-page"
+              href="https://github.com/__GITHUB_REPO__"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Source Repository</a>
+          </div>
+          <p class="tiny muted" id="live-size-note" hidden></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <span class="wordmark footer-wordmark">
+          <span class="wordmark-main">Tarmac</span><span class="wordmark-accent">Zero</span>
+        </span>
+        <p class="tiny muted">Beta Android release. Studio / Creator: [REAL DATA]. Contact: [REAL DATA].</p>
+      </div>
+      <div class="footer-links">
+        <a
+          data-role="release-page"
+          href="https://github.com/__GITHUB_REPO__/releases/tag/tarmaczero-latest"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Releases</a>
+        <a
+          data-role="repo-page"
+          href="https://github.com/__GITHUB_REPO__"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
