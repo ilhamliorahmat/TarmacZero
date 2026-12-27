@@ -37,7 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.game.model.InputMode
@@ -97,26 +100,24 @@ fun MainMenuScreen(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
-                    Text(
-                        text = "TARMAC",
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 40.sp,
-                            lineHeight = 36.sp,
-                            fontStyle = FontStyle.Italic
-                        ),
-                        color = AsphaltWhite
-                    )
-                    Text(
-                        text = "ZERO",
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 40.sp,
-                            lineHeight = 36.sp,
-                            fontStyle = FontStyle.Italic
-                        ),
-                        color = FlameOrange
-                    )
-                }
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = AsphaltWhite)) {
+                            append("Tarmac")
+                        }
+                        withStyle(SpanStyle(color = FlameOrange)) {
+                            append("Zero")
+                        }
+                    },
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontSize = 36.sp,
+                        lineHeight = 40.sp,
+                        letterSpacing = 0.5.sp,
+                        fontStyle = FontStyle.Italic
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
 
                 Spacer(Modifier.height(2.dp))
 
