@@ -2,7 +2,7 @@
 
 3D procedural low-poly arcade racing game built with Kotlin, Jetpack Compose, Material 3, and OpenGL ES 3.0. Zero external 3D asset files.
 
-**Current Version:** `0.1.0.4 (Beta)`
+**Current Version:** `0.1.1.0 (Beta)`
 
 ## Features
 
@@ -46,6 +46,7 @@ During active early development, builds use the **`0.1.x.x (Beta)`** track. Rele
 
 ### Recent Milestones
 
+- **`0.1.1.0 (Beta)`:** Complete **Sunlit Apex Telemetry** UI revamp across all screens and overlays. Added chamfered and slanted motorsport shape primitives (`RaceComponents`), an asymmetric Main Menu blade with diagonal `FlameOrange` slash, a broadcast race timing tower and curved 18-segment arc RPM tachometer with shift-light redline, tactile press glow/scale on steering chevrons and sculpted pedals, slimmer floating Garage rails with real `VehicleTuning` next-level delta previews, Career poster tiles with real `TrackGenerator` elevation sparklines and unlock progress bars, LAN Lobby active circuit highlight fix + jargon cleanup + `P1` to `P4` Starting Grid slot cards, and Pause/Podium overlays with a checkered finish header stripe.
 - **`0.1.0.4 (Beta)`:** Added controllable 2D gamepad cursor navigation (`GamepadCursorController`, `GamepadCursorOverlay`) for all non-racing screens (`MAIN_MENU`, `CAREER`, `GARAGE`, `LAN_LOBBY`) and race overlays (`PAUSED`, `FINISHED`). Supports Left Stick / D-pad pointer movement with smooth non-linear acceleration, `A` tap/drag via guarded synthetic `MotionEvent` injection, `B` back navigation, Right Stick smooth scrolling (and 3D Garage rotation), automatic hide on direct touchscreen tap, scoped `graphicsLayer` rendering with zero root recomposition overhead, and JVM unit tests covering cursor gating, velocity clamping, and viewport bounds.
 - **`0.1.0.3 (Beta)`:** Eliminated persistent high-speed animation stutter by moving simulation stepping out of the async `delay(8L)` coroutine loop directly into `GlRaceRenderer.onDrawFrame()` via a VSync-locked `advanceFrame()` 120 Hz fixed sub-step accumulator (max 6 substeps, exact remainder `alpha` interpolation). Switched the race chase camera to heading-locked smooth yaw/height/distance framing, wrapped `wheelSpin` modulo `2*PI` with shortest-angle interpolation, and scoped HUD `StateFlow` collection to `RaceScreenOverlay` at ~15 Hz so the Compose root hosting `GLSurfaceView` no longer recomposes during races.
 - **`0.1.0.2 (Beta)`:** Fixed countdown and post-finish reversing by hard-locking grid velocity during countdown and clamping post-finish braking strictly at `>= 0`. Fixed frozen bot finish times and 60 Hz millisecond truncation drift by switching race/lap/countdown clocks to `Double` seconds, keeping the race clock running until all active cars finish, and sorting podium standings by ascending `finishTimeMs`. Eliminated high-speed snapping/stuttering with sub-frame GL pose interpolation (`prevPose -> currPose`), `dt`-independent exponential chase camera smoothing, `delay(8L)` simulation pacing, and linear spline elevation interpolation (`groundHeightInterpolated`).

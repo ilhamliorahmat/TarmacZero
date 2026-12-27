@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -35,37 +36,86 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.game.model.MinimapCarDot
 import com.example.game.track.MinimapPoint
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AsphaltWhite
 import com.example.ui.theme.FlameOrange
+import com.example.ui.theme.FlameOrangeBright
 import com.example.ui.theme.GlassDark
+import com.example.ui.theme.GlassDarkStrong
+import com.example.ui.theme.RacingGreen
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.TarmacBorder
 import com.example.ui.theme.TarmacDeep
 import com.example.ui.theme.TarmacSurfaceHigh
 
+fun slantShape(skewPx: Float): Shape = GenericShape { size, _ ->
+    val s = skewPx.coerceIn(0f, size.width * 0.22f)
+    moveTo(s, 0f)
+    lineTo(size.width, 0f)
+    lineTo(size.width - s, size.height)
+    lineTo(0f, size.height)
+    close()
+}
+
+fun chamferShape(cutPx: Float): Shape = GenericShape { size, _ ->
+    val c = cutPx.coerceIn(0f, minOf(size.width, size.height) * 0.35f)
+    moveTo(c, 0f)
+    lineTo(size.width, 0f)
+    lineTo(size.width, size.height - c)
+    lineTo(size.width - c, size.height)
+    lineTo(0f, size.height)
+    lineTo(0f, c)
+    close()
+}
+
+fun leftBladeShape(topRatio: Float = 1f, bottomRatio: Float = 0.82f): Shape = GenericShape { size, _ ->
+    moveTo(0f, 0f)
+    lineTo(size.width * topRatio, 0f)
+    lineTo(size.width * bottomRatio, size.height)
+    lineTo(0f, size.height)
+    close()
+}
+
+@Composable
+fun rememberChamferShape(cut: Dp = 10.dp): Shape {
+    val px = with(LocalDensity.current) { cut.toPx() }
+    return androidx.compose.runtime.remember(px) { chamferShape(px) }
+}
+
+@Composable
+fun rememberSlantShape(skew: Dp = 10.dp): Shape {
+    val px = with(LocalDensity.current) { skew.toPx() }
+    return androidx.compose.runtime.remember(px) { slantShape(px) }
+}
+
 @Composable
 fun TarmacPanel(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = GlassDark,
+    backgroundColor: Color = GlassDarkStrong,
     borderColor: Color = TarmacBorder,
+    cut: Dp = 10.dp,
     content: @Composable () -> Unit
 ) {
+    val shape = rememberChamferShape(cut)
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .border(1.dp, borderColor, RoundedCornerShape(10.dp)),
+            .clip(shape)
+            .border(1.dp, borderColor, shape),
         color = backgroundColor,
         contentColor = AsphaltWhite,
-        shape = RoundedCornerShape(10.dp)
+        shape = shape
     ) {
         content()
     }
@@ -80,13 +130,14 @@ fun TarmacPrimaryButton(
     enabled: Boolean = true,
     testTag: String? = null
 ) {
+    val shape = rememberSlantShape(10.dp)
     val mod = if (testTag != null) modifier.testTag(testTag) else modifier
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = mod.height(48.dp),
-        shape = RoundedCornerShape(8.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        shape = shape,
+        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = FlameOrange,
             contentColor = TarmacDeep,
@@ -109,27 +160,37 @@ fun TarmacSecondaryButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    selected: Boolean = false,
     testTag: String? = null
 ) {
+    val shape = rememberSlantShape(8.dp)
     val mod = if (testTag != null) modifier.testTag(testTag) else modifier
+    val borderColor = when {
+        selected -> FlameOrange
+        enabled -> TarmacBorder
+        else -> TarmacSurfaceHigh
+    }
+    val container = if (selected) FlameOrange.copy(alpha = 0.22f) else GlassDark
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         modifier = mod.height(48.dp),
-        shape = RoundedCornerShape(8.dp),
+        shape = shape,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (enabled) TarmacBorder else TarmacSurfaceHigh
-        ),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = GlassDark,
+            containerColor = container,
             contentColor = AsphaltWhite,
             disabledContentColor = SlateMuted
         )
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (selected) FlameOrangeBright else if (enabled) AsphaltWhite else SlateMuted,
+                modifier = Modifier.size(18.dp)
+            )
             Spacer(Modifier.width(8.dp))
         }
         Text(text = text.uppercase(), style = MaterialTheme.typography.labelLarge)
@@ -142,15 +203,18 @@ fun ScreenTopHeader(
     credits: Int,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    badgeText: String? = null,
+    badgeColor: Color = AmberGold,
     backTestTag: String = "back_button"
 ) {
+    val slant = rememberSlantShape(8.dp)
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TarmacPanel {
+            TarmacPanel(cut = 7.dp, backgroundColor = GlassDarkStrong) {
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier.testTag(backTestTag)
@@ -165,16 +229,21 @@ fun ScreenTopHeader(
             Spacer(Modifier.width(12.dp))
             Text(
                 text = title.uppercase(),
-                style = MaterialTheme.typography.headlineLarge,
+                style = MaterialTheme.typography.headlineLarge.copy(fontStyle = FontStyle.Italic),
                 color = AsphaltWhite
             )
         }
-        TarmacPanel {
+        Box(
+            modifier = Modifier
+                .clip(slant)
+                .background(GlassDarkStrong)
+                .border(1.dp, TarmacBorder, slant)
+                .padding(horizontal = 16.dp, vertical = 9.dp)
+        ) {
             Text(
-                text = "$credits CR",
+                text = badgeText ?: "$credits CR",
                 style = MaterialTheme.typography.labelMedium,
-                color = AmberGold,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                color = badgeColor
             )
         }
     }
@@ -191,12 +260,12 @@ fun ColorSwatchChip(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(38.dp)
+            .size(34.dp)
             .clip(CircleShape)
             .background(Color(colorArgb))
             .border(
                 width = if (selected) 3.dp else 1.dp,
-                color = if (selected) AsphaltWhite else TarmacBorder,
+                color = if (selected) FlameOrange else TarmacBorder,
                 shape = CircleShape
             )
             .testTag(testTag)
@@ -208,8 +277,8 @@ fun ColorSwatchChip(
                 modifier = Modifier
                     .size(10.dp)
                     .clip(CircleShape)
-                    .background(TarmacDeep)
-                    .border(1.dp, AsphaltWhite, CircleShape)
+                    .background(AsphaltWhite)
+                    .border(1.dp, TarmacDeep, CircleShape)
             )
         }
     }
@@ -219,20 +288,31 @@ fun ColorSwatchChip(
 fun SegmentedLevelBar(
     level: Int,
     maxLevel: Int = 5,
+    previewNext: Boolean = false,
     activeColor: Color = FlameOrange,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         for (i in 1..maxLevel) {
+            val isFilled = i <= level
+            val isPreview = previewNext && i == level + 1
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(if (i <= level) activeColor else TarmacSurfaceHigh)
+                    .height(7.dp)
+                    .background(
+                        when {
+                            isFilled -> activeColor
+                            isPreview -> RacingGreen.copy(alpha = 0.52f)
+                            else -> TarmacDeep
+                        }
+                    )
+                    .then(
+                        if (isPreview) Modifier.border(1.dp, RacingGreen) else Modifier
+                    )
             )
         }
     }
@@ -262,26 +342,67 @@ fun TrackSilhouetteCanvas(
             color = trackColor,
             style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
-        // Start marker
-        val start = points.first()
-        drawCircle(
+        // Start/finish sector tick perpendicular to track heading
+        val p0 = points.first()
+        val p1 = points[1]
+        val dx = (p1.nx - p0.nx) * size.width
+        val dz = (p1.nz - p0.nz) * size.height
+        val len = kotlin.math.sqrt(dx * dx + dz * dz).coerceAtLeast(0.001f)
+        val nx = -dz / len
+        val nz = dx / len
+        val tickHalf = 6.dp.toPx()
+        val sx = p0.nx * size.width
+        val sz = p0.nz * size.height
+        drawLine(
             color = accentStartColor,
-            radius = 4.dp.toPx(),
-            center = Offset(start.nx * size.width, start.nz * size.height)
+            start = Offset(sx - nx * tickHalf, sz - nz * tickHalf),
+            end = Offset(sx + nx * tickHalf, sz + nz * tickHalf),
+            strokeWidth = 3.dp.toPx(),
+            cap = StrokeCap.Square
         )
-        // Live car dots (remote/AI first, local player on top)
+        // Live car dots (AI/remote first, local player on top)
         for (dot in cars.filter { !it.isLocalPlayer }) {
             drawCircle(
                 color = Color(dot.colorArgb),
-                radius = 4.2.dp.toPx(),
+                radius = 4.dp.toPx(),
                 center = Offset(dot.nx * size.width, dot.nz * size.height)
             )
         }
         cars.firstOrNull { it.isLocalPlayer }?.let { local ->
             val center = Offset(local.nx * size.width, local.nz * size.height)
             drawCircle(color = AsphaltWhite, radius = 6.5.dp.toPx(), center = center)
-            drawCircle(color = FlameOrange, radius = 4.5.dp.toPx(), center = center)
+            drawCircle(color = FlameOrange, radius = 4.2.dp.toPx(), center = center)
         }
+    }
+}
+
+@Composable
+fun ElevationSparklineCanvas(
+    elevations: List<Float>,
+    lineColor: Color = RacingGreen,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        if (elevations.size < 2) return@Canvas
+        val minY = elevations.minOrNull() ?: 0f
+        val maxY = elevations.maxOrNull() ?: 1f
+        val span = (maxY - minY).coerceAtLeast(0.5f)
+        val padY = 3.dp.toPx()
+        val usableH = (size.height - padY * 2f).coerceAtLeast(2f)
+
+        val path = Path().apply {
+            elevations.forEachIndexed { idx, yVal ->
+                val x = (idx.toFloat() / (elevations.size - 1)) * size.width
+                val norm = (yVal - minY) / span
+                val y = padY + (1f - norm) * usableH
+                if (idx == 0) moveTo(x, y) else lineTo(x, y)
+            }
+        }
+        drawPath(
+            path = path,
+            color = lineColor,
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 

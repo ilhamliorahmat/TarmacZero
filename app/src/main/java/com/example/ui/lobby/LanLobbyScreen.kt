@@ -20,15 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -57,6 +54,7 @@ import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.TarmacPanel
 import com.example.ui.components.TarmacPrimaryButton
 import com.example.ui.components.TarmacSecondaryButton
+import com.example.ui.components.rememberSlantShape
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AsphaltWhite
 import com.example.ui.theme.DangerRed
@@ -85,18 +83,30 @@ fun LanLobbyScreen(
 
     var manualIp by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf(LanSessionManager.DEFAULT_PORT.toString()) }
+    val carBadgeShape = rememberSlantShape(6.dp)
+
+    val inLobby = lanState.state != LanConnectionState.IDLE &&
+        lanState.state != LanConnectionState.ERROR &&
+        lanState.state != LanConnectionState.DISCOVERING &&
+        lanState.state != LanConnectionState.CONNECTING
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(TarmacDeep.copy(alpha = 0.88f))
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 14.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             ScreenTopHeader(
                 title = "Wi-Fi / Hotspot LAN",
                 credits = profile.credits,
+                badgeText = when {
+                    inLobby && lanState.role == LanRole.HOST -> "HOST ACTIVE"
+                    inLobby -> "CONNECTED"
+                    else -> null
+                },
+                badgeColor = if (inLobby) RacingGreen else AmberGold,
                 onBack = {
                     onLeaveLobby()
                     onBack()
@@ -104,21 +114,21 @@ fun LanLobbyScreen(
                 backTestTag = "lan_back_button"
             )
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Mode action strip when not yet inside a lobby
-            if (lanState.state == LanConnectionState.IDLE || lanState.state == LanConnectionState.ERROR || lanState.state == LanConnectionState.DISCOVERING || lanState.state == LanConnectionState.CONNECTING) {
+            if (!inLobby) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Left: Host Lobby Card
+                    // Left: Host card (clean player copy, no protocol jargon)
                     TarmacPanel(
                         modifier = Modifier
                             .weight(0.95f)
-                            .fillMaxHeight()
+                            .fillMaxHeight(),
+                        cut = 10.dp
                     ) {
                         Column(
                             modifier = Modifier
@@ -129,17 +139,22 @@ fun LanLobbyScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("HOST A RACE", style = MaterialTheme.typography.headlineSmall, color = AsphaltWhite)
                                 Text(
-                                    text = "Starts an NSD lobby (_racepoc._udp.) on UDP port ${LanSessionManager.DEFAULT_PORT}. Players on the same Wi-Fi or hotspot can join automatically or by IP.",
+                                    text = "Start a local lobby for up to 4 racers. Friends on the same Wi-Fi or hotspot can scan to join automatically or type your IP below.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = SlateMuted
                                 )
-                                Box(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(TarmacSurfaceHigh, RoundedCornerShape(6.dp))
-                                        .padding(12.dp)
+                                        .background(TarmacDeep.copy(alpha = 0.8f))
                                 ) {
-                                    Column {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(50.dp)
+                                            .background(AmberGold)
+                                    )
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                         Text("LOCAL IPv4", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                                         Text(
                                             text = "${lanState.localIp}:${LanSessionManager.DEFAULT_PORT}",
@@ -159,11 +174,12 @@ fun LanLobbyScreen(
                         }
                     }
 
-                    // Right: Join Lobby Card (NSD Discovery + Manual IPv4 Fallback)
+                    // Right: Join Lobby Card
                     TarmacPanel(
                         modifier = Modifier
                             .weight(1.25f)
-                            .fillMaxHeight()
+                            .fillMaxHeight(),
+                        cut = 10.dp
                     ) {
                         Column(
                             modifier = Modifier
@@ -202,19 +218,18 @@ fun LanLobbyScreen(
                                 )
                             }
 
-                            // Discovered hosts list
                             if (lanState.discoveredHosts.isEmpty()) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(TarmacSurfaceHigh.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                        .background(TarmacSurfaceHigh.copy(alpha = 0.56f))
                                         .padding(12.dp)
                                 ) {
                                     Text(
                                         text = if (lanState.state == LanConnectionState.DISCOVERING) {
-                                            "Scanning local Wi-Fi for hosts... If your hotspot blocks mDNS, enter the host IPv4 below."
+                                            "Scanning local Wi-Fi for lobbies... If your hotspot blocks discovery, enter the host IPv4 below."
                                         } else {
-                                            "Tap Scan to discover nearby hosts, or connect directly with the host IPv4 below."
+                                            "Tap Scan to find nearby lobbies, or connect directly using the host IPv4 below."
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = SlateMuted
@@ -225,9 +240,8 @@ fun LanLobbyScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(TarmacSurfaceHigh)
-                                            .border(1.dp, FlameOrange.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                            .background(TarmacSurfaceHigh.copy(alpha = 0.72f))
+                                            .border(1.dp, FlameOrange.copy(alpha = 0.55f))
                                             .testTag("lan_host_item_$idx")
                                             .clickable { onJoinDiscovered(host) }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -243,8 +257,7 @@ fun LanLobbyScreen(
                                 }
                             }
 
-                            // Manual IPv4 + Port fallback
-                            Text("MANUAL IPV4 FALLBACK", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            Text("DIRECT IPv4 FALLBACK", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -295,18 +308,18 @@ fun LanLobbyScreen(
                     }
                 }
             } else {
-                // Active Host or Client Lobby view
+                // Active Host or Client Lobby view with fixed active track highlight & P1-P4 Starting Grid
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Left: Settings & Track Selector
                     TarmacPanel(
                         modifier = Modifier
                             .weight(0.95f)
-                            .fillMaxHeight()
+                            .fillMaxHeight(),
+                        cut = 10.dp
                     ) {
                         Column(
                             modifier = Modifier
@@ -317,24 +330,38 @@ fun LanLobbyScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
                                     text = if (lanState.role == LanRole.HOST) "LOBBY SETTINGS (HOST)" else "LOBBY INFO (CLIENT)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = AsphaltWhite
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMuted
                                 )
                                 if (lanState.role == LanRole.HOST) {
-                                    Text(
-                                        text = "Share IP: ${lanState.localIp}:${lanState.port}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = AmberGold
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(TarmacDeep.copy(alpha = 0.8f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(42.dp)
+                                                .background(AmberGold)
+                                        )
+                                        Text(
+                                            text = "Share IP: ${lanState.localIp}:${lanState.port}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = AmberGold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                        )
+                                    }
                                 }
                                 Text("CIRCUIT", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TrackId.entries.forEach { t ->
-                                        val selected = lanState.selectedTrack == t
+                                        val isSelected = lanState.selectedTrack == t
                                         TarmacSecondaryButton(
                                             text = t.displayName.substringBefore(" "),
                                             onClick = { onSelectTrack(t) },
-                                            enabled = lanState.role == LanRole.HOST && !selected,
+                                            enabled = lanState.role == LanRole.HOST,
+                                            selected = isSelected,
                                             modifier = Modifier.weight(1f),
                                             testTag = "lan_track_${t.id}"
                                         )
@@ -381,65 +408,118 @@ fun LanLobbyScreen(
                         }
                     }
 
-                    // Right: Connected Drivers & Car Colors
+                    // Right: P1 to P4 Starting Grid slots
                     TarmacPanel(
                         modifier = Modifier
                             .weight(1.15f)
-                            .fillMaxHeight()
+                            .fillMaxHeight(),
+                        cut = 10.dp
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Text(
-                                text = "DRIVERS (${lanState.players.size}/4)",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = AsphaltWhite
+                                text = "STARTING GRID (${lanState.players.size}/4)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted
                             )
-                            lanState.players.forEach { p ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(TarmacSurfaceHigh, RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                            for (slotIdx in 0 until 4) {
+                                val p = lanState.players.getOrNull(slotIdx)
+                                if (p != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(TarmacSurfaceHigh.copy(alpha = 0.72f)),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
+                                                .width(4.dp)
+                                                .height(44.dp)
                                                 .background(Color(p.bodyColorArgb))
-                                                .border(3.dp, Color(p.accentColorArgb), CircleShape)
                                         )
-                                        Spacer(Modifier.width(10.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = "P${slotIdx + 1}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = SlateMuted,
+                                                    modifier = Modifier.width(28.dp)
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(24.dp)
+                                                        .height(10.dp)
+                                                        .clip(carBadgeShape)
+                                                        .background(Color(p.bodyColorArgb))
+                                                        .border(1.dp, Color(p.accentColorArgb), carBadgeShape)
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = p.name,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = AsphaltWhite
+                                                )
+                                            }
+                                            Text(
+                                                text = when {
+                                                    p.isHost -> "HOST"
+                                                    p.isAi -> "AI"
+                                                    p.connected -> "READY"
+                                                    else -> "DROPPED"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = when {
+                                                    p.isHost -> AmberGold
+                                                    p.isAi -> SlateMuted
+                                                    p.connected -> RacingGreen
+                                                    else -> DangerRed
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(TarmacDeep.copy(alpha = 0.48f))
+                                            .border(1.dp, TarmacBorder.copy(alpha = 0.55f))
+                                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "P${slotIdx + 1}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = SlateMuted.copy(alpha = 0.55f),
+                                                modifier = Modifier.width(28.dp)
+                                            )
+                                            Text(
+                                                text = "Waiting for driver...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = SlateMuted.copy(alpha = 0.7f)
+                                            )
+                                        }
                                         Text(
-                                            text = p.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = AsphaltWhite
+                                            text = "OPEN",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SlateMuted.copy(alpha = 0.6f)
                                         )
                                     }
-                                    Text(
-                                        text = when {
-                                            p.isHost -> "HOST"
-                                            p.isAi -> "AI"
-                                            p.connected -> "READY"
-                                            else -> "DROPPED"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = when {
-                                            p.isHost -> AmberGold
-                                            p.connected -> RacingGreen
-                                            else -> DangerRed
-                                        }
-                                    )
                                 }
                             }
                             if (lanState.role == LanRole.CLIENT) {
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = "Waiting for host to launch the race...",
                                     style = MaterialTheme.typography.bodyMedium,

@@ -246,7 +246,7 @@ jobs:
         run: |
           RELEASE_TAG="tarmaczero-latest"
           APK_VER=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
-          APK_VER=${APK_VER:-0.1.0.4 (Beta)}
+          APK_VER=${APK_VER:-0.1.1.0 (Beta)}
           NOTES="Automatic TarmacZero Release APK (v${APK_VER}) from commit ${GITHUB_SHA}."
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist-apk/tarmaczero.apk --clobber

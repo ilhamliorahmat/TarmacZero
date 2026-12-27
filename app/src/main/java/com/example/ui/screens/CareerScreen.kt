@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,33 +17,36 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.example.game.model.PlayerProfile
 import com.example.game.model.TrackId
 import com.example.game.model.formatRaceTimeMs
 import com.example.game.track.TrackGenerator
+import com.example.ui.components.ElevationSparklineCanvas
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.StatRow
 import com.example.ui.components.TarmacPanel
 import com.example.ui.components.TarmacPrimaryButton
 import com.example.ui.components.TarmacSecondaryButton
 import com.example.ui.components.TrackSilhouetteCanvas
+import com.example.ui.components.rememberSlantShape
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AsphaltWhite
 import com.example.ui.theme.FlameOrange
 import com.example.ui.theme.RacingGreen
 import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.TarmacBorder
 import com.example.ui.theme.TarmacDeep
+import com.example.ui.theme.TarmacSurfaceHigh
 
 @Composable
 fun CareerScreen(
@@ -52,13 +56,14 @@ fun CareerScreen(
     onUnlockTrack: (TrackId) -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val slant = rememberSlantShape(6.dp)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(TarmacDeep.copy(alpha = 0.86f))
+            .background(TarmacDeep.copy(alpha = 0.87f))
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             ScreenTopHeader(
@@ -68,7 +73,7 @@ fun CareerScreen(
                 backTestTag = "career_back_button"
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier
@@ -78,6 +83,12 @@ fun CareerScreen(
             ) {
                 TrackId.entries.forEach { trackId ->
                     val trackDef = remember(trackId) { TrackGenerator.getTrack(trackId) }
+                    val elevations = remember(trackId) {
+                        trackDef.samples.filterIndexed { idx, _ -> idx % 3 == 0 }.map { it.position.y }
+                    }
+                    val elevationRise = remember(elevations) {
+                        ((elevations.maxOrNull() ?: 0f) - (elevations.minOrNull() ?: 0f)).coerceAtLeast(0f)
+                    }
                     val unlocked = profile.isTrackUnlocked(trackId)
                     val bestPlace = profile.bestPlaceByTrack[trackId.id]
                     val bestLap = profile.bestLapMsByTrack[trackId.id]
@@ -87,92 +98,152 @@ fun CareerScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize(),
-                        borderColor = if (unlocked) FlameOrange.copy(alpha = 0.55f) else SlateMuted.copy(alpha = 0.35f)
+                        cut = 12.dp,
+                        borderColor = if (unlocked) FlameOrange.copy(alpha = 0.55f) else AmberGold.copy(alpha = 0.45f)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Bold colored top stripe
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(if (unlocked) FlameOrange else AmberGold)
+                            )
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    Text(
-                                        text = trackId.displayName.uppercase(),
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = AsphaltWhite
-                                    )
-                                    if (!unlocked) {
-                                        Icon(
-                                            imageVector = Icons.Default.Lock,
-                                            contentDescription = "Locked",
-                                            tint = AmberGold
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = trackId.displayName.uppercase(),
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = AsphaltWhite
                                         )
+                                        Text(
+                                            text = trackId.subtitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SlateMuted
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    if (!unlocked) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(slant)
+                                                .background(TarmacSurfaceHigh)
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text("LOCKED", style = MaterialTheme.typography.labelSmall, color = AmberGold)
+                                        }
                                     } else if (bestPlace != null) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Default.EmojiEvents,
-                                                contentDescription = "Best finish",
-                                                tint = if (bestPlace == 1) AmberGold else RacingGreen
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = "P$bestPlace",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = if (bestPlace == 1) AmberGold else RacingGreen
-                                            )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(slant)
+                                                .background(if (bestPlace == 1) AmberGold else RacingGreen)
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text("P$bestPlace", style = MaterialTheme.typography.labelSmall, color = TarmacDeep)
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = trackId.subtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = SlateMuted
-                                )
-                            }
 
-                            TrackSilhouetteCanvas(
-                                points = trackDef.minimapPoints,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .padding(vertical = 10.dp),
-                                trackColor = if (unlocked) AsphaltWhite.copy(alpha = 0.85f) else SlateMuted.copy(alpha = 0.4f)
-                            )
+                                // Track silhouette + real spline elevation sparkline
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(vertical = 8.dp)
+                                        .background(TarmacDeep.copy(alpha = 0.72f))
+                                        .border(1.dp, TarmacBorder)
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    TrackSilhouetteCanvas(
+                                        points = trackDef.minimapPoints,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f),
+                                        trackColor = if (unlocked) AsphaltWhite.copy(alpha = 0.88f) else SlateMuted.copy(alpha = 0.45f),
+                                        accentStartColor = if (unlocked) FlameOrange else AmberGold
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = String.format("ELEVATION PROFILE (+%.1fm rise)", elevationRise),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateMuted
+                                    )
+                                    ElevationSparklineCanvas(
+                                        elevations = elevations,
+                                        lineColor = if (unlocked) RacingGreen else AmberGold,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(26.dp)
+                                    )
+                                }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                StatRow(label = "Laps", value = "${trackId.laps}")
-                                StatRow(label = "Best Lap", value = formatRaceTimeMs(bestLap))
-                                StatRow(label = "1st Prize", value = "${trackId.rewardFirst} CR", valueColor = AmberGold)
-                            }
-
-                            Spacer(Modifier.height(12.dp))
-
-                            if (unlocked) {
-                                TarmacPrimaryButton(
-                                    text = "Race Circuit",
-                                    onClick = { onStartTrack(trackId) },
-                                    icon = Icons.Default.PlayArrow,
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    testTag = "career_race_${trackId.id}"
-                                )
-                            } else {
-                                TarmacSecondaryButton(
-                                    text = if (canAfford) "Unlock (${trackId.unlockCost} CR)" else "Need ${trackId.unlockCost} CR",
-                                    onClick = { onUnlockTrack(trackId) },
-                                    icon = Icons.Default.Lock,
-                                    enabled = canAfford,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    testTag = "career_unlock_${trackId.id}"
-                                )
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    StatRow(label = "Laps", value = "${trackId.laps}")
+                                    if (unlocked) {
+                                        StatRow(label = "Best Lap", value = formatRaceTimeMs(bestLap))
+                                    } else {
+                                        StatRow(
+                                            label = "Progress",
+                                            value = "${profile.credits} / ${trackId.unlockCost} CR",
+                                            valueColor = AmberGold
+                                        )
+                                    }
+                                    StatRow(label = "1st Prize", value = "${trackId.rewardFirst} CR", valueColor = AmberGold)
+                                }
+
+                                if (!unlocked) {
+                                    val frac = (profile.credits.toFloat() / trackId.unlockCost.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    Spacer(Modifier.height(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .background(TarmacDeep)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(frac)
+                                                .height(5.dp)
+                                                .background(AmberGold)
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                if (unlocked) {
+                                    TarmacPrimaryButton(
+                                        text = "Race Circuit",
+                                        onClick = { onStartTrack(trackId) },
+                                        icon = Icons.Default.PlayArrow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "career_race_${trackId.id}"
+                                    )
+                                } else {
+                                    TarmacSecondaryButton(
+                                        text = if (canAfford) "Unlock (${trackId.unlockCost} CR)" else "Need ${trackId.unlockCost - profile.credits} More CR",
+                                        onClick = { onUnlockTrack(trackId) },
+                                        icon = Icons.Default.Lock,
+                                        enabled = canAfford,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "career_unlock_${trackId.id}"
+                                    )
+                                }
                             }
                         }
                     }

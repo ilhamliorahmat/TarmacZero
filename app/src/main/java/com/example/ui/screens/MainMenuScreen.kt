@@ -1,17 +1,20 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
@@ -25,21 +28,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.game.model.InputMode
 import com.example.game.model.PlayerProfile
 import com.example.game.model.TrackId
-import com.example.ui.components.TarmacPanel
 import com.example.ui.components.TarmacPrimaryButton
 import com.example.ui.components.TarmacSecondaryButton
+import com.example.ui.components.leftBladeShape
+import com.example.ui.components.rememberSlantShape
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AsphaltWhite
 import com.example.ui.theme.FlameOrange
+import com.example.ui.theme.GlassDarkStrong
 import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.TarmacBorder
 import com.example.ui.theme.TarmacDeep
 
 @Composable
@@ -52,137 +60,184 @@ fun MainMenuScreen(
     onOpenLan: () -> Unit,
     onOpenGarage: () -> Unit
 ) {
-    // Subtle left scrim over the live 3D orbital track view for crisp readability
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        TarmacDeep.copy(alpha = 0.86f),
-                        TarmacDeep.copy(alpha = 0.40f),
-                        Color.Transparent
-                    )
-                )
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 18.dp)
-    ) {
-        // Top status bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TarmacPanel {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (inputMode == InputMode.GAMEPAD) Icons.Default.Gamepad else Icons.Default.TouchApp,
-                        contentDescription = "Active input mode",
-                        tint = FlameOrange
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (inputMode == InputMode.GAMEPAD) {
-                            gamepadName ?: "Gamepad Ready"
-                        } else {
-                            "Touch Controls"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AsphaltWhite
-                    )
-                }
-            }
-            TarmacPanel {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = profile.driverName.uppercase(),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = AsphaltWhite
-                    )
-                    Text(
-                        text = "${profile.credits} CR",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AmberGold
-                    )
-                }
-            }
-        }
+    val slashOuterShape = remember { leftBladeShape(topRatio = 1f, bottomRatio = 0.82f) }
+    val bladeInnerShape = remember { leftBladeShape(topRatio = 0.986f, bottomRatio = 0.806f) }
+    val slant = rememberSlantShape(8.dp)
 
-        // Left-aligned motorsport title and action cluster
-        Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Asymmetric diagonal FlameOrange slash + dark tarmac telemetry blade on left
+        Box(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .width(300.dp)
-                .padding(top = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxHeight()
+                .fillMaxWidth(0.49f)
+                .clip(slashOuterShape)
+                .background(FlameOrange)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.49f)
+                .clip(bladeInnerShape)
+                .background(TarmacDeep.copy(alpha = 0.91f))
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(start = 32.dp, end = 54.dp, top = 20.dp, bottom = 20.dp),
+            contentAlignment = Alignment.CenterStart
         ) {
-            Column {
-                Row(verticalAlignment = Alignment.Bottom) {
+            Column(
+                modifier = Modifier.width(284.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column {
                     Text(
                         text = "TARMAC",
-                        style = MaterialTheme.typography.displayLarge,
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 48.sp,
+                            lineHeight = 44.sp,
+                            fontStyle = FontStyle.Italic
+                        ),
                         color = AsphaltWhite
                     )
                     Text(
                         text = "ZERO",
-                        style = MaterialTheme.typography.displayLarge,
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 48.sp,
+                            lineHeight = 44.sp,
+                            fontStyle = FontStyle.Italic
+                        ),
                         color = FlameOrange
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "PROCEDURAL 3D ASPHALT RACING",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMuted
+                    )
                 }
+
+                Spacer(Modifier.height(4.dp))
+
+                TarmacPrimaryButton(
+                    text = "Quick Race",
+                    onClick = onQuickRace,
+                    icon = Icons.Default.PlayArrow,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "menu_quick_race_button"
+                )
                 Text(
-                    text = "PROCEDURAL 3D ASPHALT RACING",
+                    text = "${TrackId.SUNLINE_OVAL.displayName.uppercase()}  |  ${TrackId.SUNLINE_OVAL.laps} LAPS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberGold,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TarmacSecondaryButton(
+                        text = "Career",
+                        onClick = onOpenCareer,
+                        icon = Icons.Default.EmojiEvents,
+                        modifier = Modifier.weight(1f),
+                        testTag = "menu_career_button"
+                    )
+                    TarmacSecondaryButton(
+                        text = "LAN",
+                        onClick = onOpenLan,
+                        icon = Icons.Default.Wifi,
+                        modifier = Modifier.weight(1f),
+                        testTag = "menu_lan_button"
+                    )
+                }
+
+                TarmacSecondaryButton(
+                    text = "Garage & Upgrades",
+                    onClick = onOpenGarage,
+                    icon = Icons.Default.Build,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "menu_garage_button"
+                )
+            }
+        }
+
+        // Top-right slanted status strip leaving open sunlit 3D circuit below
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(top = 16.dp, end = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(slant)
+                    .background(GlassDarkStrong)
+                    .border(1.dp, TarmacBorder, slant)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (inputMode == InputMode.GAMEPAD) Icons.Default.Gamepad else Icons.Default.TouchApp,
+                    contentDescription = "Active input mode",
+                    tint = FlameOrange,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (inputMode == InputMode.GAMEPAD) (gamepadName ?: "Gamepad") else "Touch",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AsphaltWhite
+                )
+                Text(
+                    text = profile.driverName.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateMuted
                 )
             }
 
-            Spacer(Modifier.height(6.dp))
-
-            TarmacPrimaryButton(
-                text = "Quick Race: ${TrackId.SUNLINE_OVAL.displayName}",
-                onClick = onQuickRace,
-                icon = Icons.Default.PlayArrow,
-                modifier = Modifier.fillMaxWidth(),
-                testTag = "menu_quick_race_button"
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Box(
+                modifier = Modifier
+                    .clip(slant)
+                    .background(GlassDarkStrong)
+                    .border(1.dp, TarmacBorder, slant)
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
             ) {
-                TarmacSecondaryButton(
-                    text = "Career",
-                    onClick = onOpenCareer,
-                    icon = Icons.Default.EmojiEvents,
-                    modifier = Modifier.weight(1f),
-                    testTag = "menu_career_button"
-                )
-                TarmacSecondaryButton(
-                    text = "LAN",
-                    onClick = onOpenLan,
-                    icon = Icons.Default.Wifi,
-                    modifier = Modifier.weight(1f),
-                    testTag = "menu_lan_button"
+                Text(
+                    text = "${profile.credits} CR",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AmberGold
                 )
             }
+        }
 
-            TarmacSecondaryButton(
-                text = "Garage & Upgrades",
-                onClick = onOpenGarage,
-                icon = Icons.Default.Build,
-                modifier = Modifier.fillMaxWidth(),
-                testTag = "menu_garage_button"
+        // Bottom-right subtle featured circuit tag
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(bottom = 18.dp, end = 22.dp)
+                .background(GlassDarkStrong),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(38.dp)
+                    .background(FlameOrange)
             )
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text(
+                    text = "FEATURED CIRCUIT",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted
+                )
+                Text(
+                    text = TrackId.SUNLINE_OVAL.displayName.uppercase(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = AsphaltWhite
+                )
+            }
         }
     }
 }
