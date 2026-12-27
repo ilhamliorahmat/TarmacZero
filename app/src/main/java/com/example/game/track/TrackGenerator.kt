@@ -48,6 +48,25 @@ object TrackGenerator {
             Vec3(68f, 1.8f, -108f),
             Vec3(10f, 0.2f, -74f)
         )
+        TrackId.SANDBOX_OVAL -> listOf(
+            // Huge flat NASCAR-style superspeedway oval (~2.1 km, 28m wide) for physics testing
+            Vec3(0f, 0f, 0f),
+            Vec3(0f, 0f, 110f),
+            Vec3(0f, 0f, 220f),
+            Vec3(38f, 0f, 332f),
+            Vec3(120f, 0f, 392f),
+            Vec3(240f, 0f, 392f),
+            Vec3(322f, 0f, 332f),
+            Vec3(360f, 0f, 220f),
+            Vec3(360f, 0f, 0f),
+            Vec3(360f, 0f, -220f),
+            Vec3(322f, 0f, -332f),
+            Vec3(240f, 0f, -392f),
+            Vec3(120f, 0f, -392f),
+            Vec3(38f, 0f, -332f),
+            Vec3(0f, 0f, -220f),
+            Vec3(0f, 0f, -110f)
+        )
     }
 
     private fun catmullRom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: Float): Vec3 {
@@ -63,7 +82,11 @@ object TrackGenerator {
     fun buildTrack(trackId: TrackId): TrackDefinition {
         val cp = controlPointsFor(trackId)
         val cpCount = cp.size
-        val subdivisionsPerSegment = if (trackId == TrackId.SUNLINE_OVAL) 20 else 22
+        val subdivisionsPerSegment = when (trackId) {
+            TrackId.SUNLINE_OVAL -> 20
+            TrackId.RIDGE_SWITCHBACK -> 22
+            TrackId.SANDBOX_OVAL -> 14
+        }
         val rawPoints = ArrayList<Vec3>(cpCount * subdivisionsPerSegment)
 
         for (i in 0 until cpCount) {

@@ -4,7 +4,10 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.example.game.model.ControlInput
+import com.example.game.model.ControlScheme
+import com.example.game.model.ControlSettings
 import com.example.game.model.InputMode
+import com.example.game.model.TouchLayout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,12 +32,25 @@ class InputManager(
     private val _gamepadName = MutableStateFlow<String?>(null)
     val gamepadName: StateFlow<String?> = _gamepadName.asStateFlow()
 
-    // Touch inputs (driving buttons)
+    // Active pre-decided driving configuration
+    @Volatile private var configuredScheme: ControlScheme = ControlScheme.TOUCH
+    @Volatile private var configuredTouchLayout: TouchLayout = TouchLayout.LEGACY
+    @Volatile private var configuredAutoAccelerate: Boolean = false
+    @Volatile private var gyroAvailable: Boolean = false
+
+    // Touch inputs (separate left/right flags prevent multi-touch release conflicts in Split mode)
     @Volatile private var touchSteerLeft = false
     @Volatile private var touchSteerRight = false
-    @Volatile private var touchThrottle = false
-    @Volatile private var touchBrake = false
-    @Volatile private var touchHandbrake = false
+    @Volatile private var touchGasRight = false
+    @Volatile private var touchGasLeft = false
+    @Volatile private var touchBrakeRight = false
+    @Volatile private var touchBrakeLeft = false
+    @Volatile private var touchDriftRight = false
+    @Volatile private var touchDriftLeft = false
+
+    // Sensor steering live state
+    @Volatile private var sensorSteer = 0f
+    @Volatile private var sensorTiltDeg = 0f
 
     // Gamepad inputs
     @Volatile private var padSteer = 0f
@@ -53,6 +69,7 @@ class InputManager(
     @Volatile private var padCursorClick = false
 
     @Volatile private var cursorModeActive = false
+    @Volatile private var inRaceActive = false
     @Volatile private var lastGamepadEventMs = 0L
     @Volatile private var userDeadzone = 0.14f
     @Volatile private var steeringSensitivity = 1.0f
@@ -61,15 +78,73 @@ class InputManager(
         onBackAction = action
     }
 
+    fun setGyroscopeAvailable(available: Boolean) {
+        gyroAvailable = available
+        syncInputMode()
+    }
+
+    fun setInRaceActive(active: Boolean) {
+        inRaceActive = active
+        if (!active) {
+            clearTouchControls()
+        }
+        syncInputMode()
+    }
+
+    fun applyControlSettings(settings: ControlSettings) {
+        configuredScheme = settings.scheme
+        configuredTouchLayout = settings.touchLayout
+        configuredAutoAccelerate = settings.autoAccelerate
+        steeringSensitivity = settings.steeringSensitivity.coerceIn(0.6f, 1.4f)
+        userDeadzone = settings.gamepadDeadzone.coerceIn(0.05f, 0.30f)
+        syncInputMode()
+    }
+
     fun updateControlTuning(steeringSensitivity: Float, gamepadDeadzone: Float) {
         this.steeringSensitivity = steeringSensitivity.coerceIn(0.6f, 1.4f)
         this.userDeadzone = gamepadDeadzone.coerceIn(0.05f, 0.30f)
     }
 
+    fun updateSensorInput(tiltDeg: Float, steer: Float) {
+        sensorTiltDeg = tiltDeg
+        sensorSteer = steer.coerceIn(-1f, 1f)
+    }
+
+    fun currentSensorTiltDeg(): Float = sensorTiltDeg
+
+    fun effectiveControlScheme(): ControlScheme {
+        return when (configuredScheme) {
+            ControlScheme.SENSOR -> if (gyroAvailable) ControlScheme.SENSOR else ControlScheme.TOUCH
+            ControlScheme.GAMEPAD -> ControlScheme.GAMEPAD
+            ControlScheme.TOUCH -> ControlScheme.TOUCH
+        }
+    }
+
+    fun isAutoAccelActive(): Boolean {
+        val scheme = effectiveControlScheme()
+        return configuredAutoAccelerate &&
+            (scheme == ControlScheme.SENSOR || (scheme == ControlScheme.TOUCH && configuredTouchLayout == TouchLayout.SPLIT))
+    }
+
+    private fun syncInputMode() {
+        val target = when (effectiveControlScheme()) {
+            ControlScheme.GAMEPAD -> InputMode.GAMEPAD
+            ControlScheme.SENSOR -> InputMode.SENSOR
+            ControlScheme.TOUCH -> InputMode.TOUCH
+        }
+        if (inRaceActive) {
+            // In-race driving stays strictly locked to the pre-decided control scheme
+            _inputMode.value = target
+        } else if (_inputMode.value != target && target != InputMode.TOUCH) {
+            _inputMode.value = target
+        } else if (_inputMode.value == InputMode.SENSOR && target != InputMode.SENSOR) {
+            _inputMode.value = target
+        }
+    }
+
     fun setCursorModeActive(active: Boolean) {
         if (cursorModeActive == active) return
         cursorModeActive = active
-        // Prevent held buttons from leaking across driving <-> cursor transitions
         if (active) {
             padHandbrake = false
             padThrottleDigital = false
@@ -82,7 +157,9 @@ class InputManager(
     }
 
     fun onRealTouchEvent() {
-        if (_inputMode.value != InputMode.TOUCH) {
+        // Never auto-switch away from the pre-decided control scheme during an active race
+        if (inRaceActive) return
+        if (_inputMode.value == InputMode.GAMEPAD) {
             _inputMode.value = InputMode.TOUCH
             padCursorClick = false
             padRightStickX = 0f
@@ -103,7 +180,7 @@ class InputManager(
             }
         }
         _gamepadName.value = null
-        if (_inputMode.value == InputMode.GAMEPAD) {
+        if (!inRaceActive && _inputMode.value == InputMode.GAMEPAD) {
             _inputMode.value = InputMode.TOUCH
             clearCursorInputs()
         }
@@ -113,28 +190,46 @@ class InputManager(
     fun setTouchControls(
         steerLeft: Boolean = touchSteerLeft,
         steerRight: Boolean = touchSteerRight,
-        throttle: Boolean = touchThrottle,
-        brake: Boolean = touchBrake,
-        handbrake: Boolean = touchHandbrake
+        throttle: Boolean = touchGasRight,
+        brake: Boolean = touchBrakeRight,
+        handbrake: Boolean = touchDriftRight
     ) {
         touchSteerLeft = steerLeft
         touchSteerRight = steerRight
-        touchThrottle = throttle
-        touchBrake = brake
-        touchHandbrake = handbrake
-        if (steerLeft || steerRight || throttle || brake || handbrake) {
-            if (_inputMode.value != InputMode.TOUCH) {
-                _inputMode.value = InputMode.TOUCH
-            }
+        touchGasRight = throttle
+        touchBrakeRight = brake
+        touchDriftRight = handbrake
+    }
+
+    fun setSplitTouchSide(
+        isLeftSide: Boolean,
+        steer: Boolean? = null,
+        gas: Boolean? = null,
+        brake: Boolean? = null,
+        drift: Boolean? = null
+    ) {
+        if (isLeftSide) {
+            steer?.let { touchSteerLeft = it }
+            gas?.let { touchGasLeft = it }
+            brake?.let { touchBrakeLeft = it }
+            drift?.let { touchDriftLeft = it }
+        } else {
+            steer?.let { touchSteerRight = it }
+            gas?.let { touchGasRight = it }
+            brake?.let { touchBrakeRight = it }
+            drift?.let { touchDriftRight = it }
         }
     }
 
     fun clearTouchControls() {
         touchSteerLeft = false
         touchSteerRight = false
-        touchThrottle = false
-        touchBrake = false
-        touchHandbrake = false
+        touchGasRight = false
+        touchGasLeft = false
+        touchBrakeRight = false
+        touchBrakeLeft = false
+        touchDriftRight = false
+        touchDriftLeft = false
     }
 
     fun clearCursorInputs() {
@@ -177,7 +272,6 @@ class InputManager(
             padThrottleAnalog = rt
             padBrakeAnalog = lt
 
-            // Some Bluetooth controllers report D-pad via HAT axes
             val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
             padDpadLeft = hatX < -0.5f
@@ -322,24 +416,43 @@ class InputManager(
     }
 
     fun pollControlInput(): ControlInput {
-        val touchActive = touchSteerLeft || touchSteerRight || touchThrottle || touchBrake || touchHandbrake
-        return if (_inputMode.value == InputMode.GAMEPAD && !touchActive) {
-            val dpadSteer = (if (padDpadRight) 1f else 0f) - (if (padDpadLeft) 1f else 0f)
-            val rawSteer = if (abs(padSteer) > 0.01f) padSteer else dpadSteer
-            ControlInput(
-                steer = (rawSteer * steeringSensitivity).coerceIn(-1f, 1f),
-                throttle = maxOf(padThrottleAnalog, if (padThrottleDigital) 1f else 0f),
-                brake = maxOf(padBrakeAnalog, if (padBrakeDigital) 1f else 0f),
-                handbrake = padHandbrake
-            )
-        } else {
-            val rawSteer = (if (touchSteerRight) 1f else 0f) - (if (touchSteerLeft) 1f else 0f)
-            ControlInput(
-                steer = (rawSteer * steeringSensitivity).coerceIn(-1f, 1f),
-                throttle = if (touchThrottle) 1f else 0f,
-                brake = if (touchBrake) 1f else 0f,
-                handbrake = touchHandbrake
-            )
+        return when (effectiveControlScheme()) {
+            ControlScheme.GAMEPAD -> {
+                val dpadSteer = (if (padDpadRight) 1f else 0f) - (if (padDpadLeft) 1f else 0f)
+                val rawSteer = if (abs(padSteer) > 0.01f) padSteer else dpadSteer
+                ControlInput(
+                    steer = (rawSteer * steeringSensitivity).coerceIn(-1f, 1f),
+                    throttle = maxOf(padThrottleAnalog, if (padThrottleDigital) 1f else 0f),
+                    brake = maxOf(padBrakeAnalog, if (padBrakeDigital) 1f else 0f),
+                    handbrake = padHandbrake
+                )
+            }
+            ControlScheme.SENSOR -> {
+                val manualGas = if (touchGasRight || touchGasLeft) 1f else 0f
+                val brake = if (touchBrakeRight || touchBrakeLeft) 1f else 0f
+                val drift = touchDriftRight || touchDriftLeft
+                val throttle = SensorTiltMath.resolveThrottle(manualGas, brake, configuredAutoAccelerate)
+                ControlInput(
+                    steer = sensorSteer.coerceIn(-1f, 1f),
+                    throttle = throttle,
+                    brake = brake,
+                    handbrake = drift
+                )
+            }
+            ControlScheme.TOUCH -> {
+                val rawSteer = (if (touchSteerRight) 1f else 0f) - (if (touchSteerLeft) 1f else 0f)
+                val manualGas = if (touchGasRight || touchGasLeft) 1f else 0f
+                val brake = if (touchBrakeRight || touchBrakeLeft) 1f else 0f
+                val drift = touchDriftRight || touchDriftLeft
+                val useAuto = configuredAutoAccelerate && configuredTouchLayout == TouchLayout.SPLIT
+                val throttle = SensorTiltMath.resolveThrottle(manualGas, brake, useAuto)
+                ControlInput(
+                    steer = (rawSteer * steeringSensitivity).coerceIn(-1f, 1f),
+                    throttle = throttle,
+                    brake = brake,
+                    handbrake = drift
+                )
+            }
         }
     }
 
@@ -348,7 +461,8 @@ class InputManager(
         if (!name.isNullOrBlank()) {
             _gamepadName.value = name
         }
-        if (_inputMode.value != InputMode.GAMEPAD) {
+        // In-race stays locked to pre-decided control scheme; menus can always use gamepad cursor
+        if (!inRaceActive && _inputMode.value != InputMode.GAMEPAD) {
             _inputMode.value = InputMode.GAMEPAD
         }
     }

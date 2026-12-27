@@ -327,9 +327,9 @@ object VehiclePhysics {
         car.braking = isBraking
         car.drifting = drifting
 
-        // Wrong-way check
+        // Wrong-way check (disabled in sandbox testbed so reversing/free tests stay clean)
         val headingDot = nfx * s.forward.x + nfz * s.forward.z
-        car.wrongWay = !car.finished && speedAbs > 3.5f && headingDot < -0.35f
+        car.wrongWay = targetLaps > 0 && !car.finished && speedAbs > 3.5f && headingDot < -0.35f
 
         // Checkpoint & lap tracking (Double-precision seconds eliminates truncation drift)
         if (!car.finished) {
@@ -361,7 +361,7 @@ object VehiclePhysics {
             car.currentLapElapsedMs = 0L
             car.checkpointMask = 0
             car.lap += 1
-            if (car.lap > targetLaps) {
+            if (targetLaps > 0 && car.lap > targetLaps) {
                 car.lap = targetLaps
                 car.finished = true
                 car.finishTimeMs = totalRaceMs

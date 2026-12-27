@@ -357,7 +357,7 @@ fun LanLobbyScreen(
                                 }
                                 Text("CIRCUIT", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TrackId.entries.forEach { t ->
+                                    TrackId.careerTracks.forEach { t ->
                                         val isSelected = lanState.selectedTrack == t
                                         TarmacSecondaryButton(
                                             text = t.displayName.substringBefore(" "),

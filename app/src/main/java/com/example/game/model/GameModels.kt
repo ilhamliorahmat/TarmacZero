@@ -124,6 +124,79 @@ enum class TrackBiome(
     )
 }
 
+enum class ShaderTier(val label: String, val index: Int) {
+    LOW("Low", 0),
+    BALANCED("Balanced", 1),
+    HIGH("High", 2)
+}
+
+enum class MsaaLevel(val label: String, val samples: Int) {
+    OFF("Off", 0),
+    X2("2x", 2),
+    X4("4x", 4)
+}
+
+data class GraphicsSettings(
+    val shaderTier: ShaderTier = ShaderTier.BALANCED,
+    val resolutionScale: Float = 1.0f,
+    val msaaLevel: MsaaLevel = MsaaLevel.OFF,
+    val renderDistance: Float = 1.0f,
+    val fogEnabled: Boolean = true,
+    val glowEffectsEnabled: Boolean = true,
+    val speedFovEnabled: Boolean = true
+)
+
+enum class ControlScheme(val label: String) {
+    TOUCH("Touch"),
+    GAMEPAD("Gamepad"),
+    SENSOR("Sensor")
+}
+
+enum class TouchLayout(val label: String) {
+    LEGACY("Legacy"),
+    SPLIT("Split")
+}
+
+data class ControlSettings(
+    val scheme: ControlScheme = ControlScheme.TOUCH,
+    val touchLayout: TouchLayout = TouchLayout.LEGACY,
+    val autoAccelerate: Boolean = false,
+    val steeringSensitivity: Float = 1.0f,
+    val gamepadDeadzone: Float = 0.14f,
+    val sensorInvert: Boolean = false
+)
+
+data class TelemetrySnapshot(
+    val fps: Int = 0,
+    val frameTimeMs: Float = 0f,
+    val glRenderer: String = "Unknown",
+    val maxMsaaSamples: Int = 0,
+    val activeMsaaSamples: Int = 0,
+    val renderWidthPx: Int = 0,
+    val renderHeightPx: Int = 0,
+    val farClipM: Float = 0f,
+    val fogRangeText: String = "",
+    val shaderTier: ShaderTier = ShaderTier.BALANCED,
+    val horizonRingDrawn: Boolean = true,
+    val carX: Float = 0f,
+    val carY: Float = 0f,
+    val carZ: Float = 0f,
+    val headingDeg: Float = 0f,
+    val speedMps: Float = 0f,
+    val pitchDeg: Float = 0f,
+    val rollDeg: Float = 0f,
+    val sampleIndex: Int = 0,
+    val curvature: Float = 0f,
+    val drifting: Boolean = false,
+    val braking: Boolean = false,
+    val inputSource: String = "Touch",
+    val rawSteer: Float = 0f,
+    val rawThrottle: Float = 0f,
+    val rawBrake: Float = 0f,
+    val sensorTiltDeg: Float = 0f,
+    val activeBiome: String = "Sunlit"
+)
+
 enum class TrackId(
     val id: Int,
     val displayName: String,
@@ -135,7 +208,8 @@ enum class TrackId(
     val rewardSecond: Int,
     val rewardThird: Int,
     val rewardFourth: Int,
-    val defaultBiome: TrackBiome
+    val defaultBiome: TrackBiome,
+    val isSandbox: Boolean = false
 ) {
     SUNLINE_OVAL(
         id = 0,
@@ -162,9 +236,23 @@ enum class TrackId(
         rewardThird = 340,
         rewardFourth = 200,
         defaultBiome = TrackBiome.ALPINE
+    ),
+    SANDBOX_OVAL(
+        id = 99,
+        displayName = "Superspeedway Testbed",
+        subtitle = "Wide sandbox oval with no lap limit for physics testing",
+        laps = 0,
+        unlockCost = 0,
+        roadHalfWidth = 14.0f,
+        rewardFirst = 0,
+        rewardSecond = 0,
+        rewardThird = 0,
+        rewardFourth = 0,
+        defaultBiome = TrackBiome.SUNLIT,
+        isSandbox = true
     );
 
-    fun rewardForPlace(place: Int): Int = when (place) {
+    fun rewardForPlace(place: Int): Int = if (isSandbox) 0 else when (place) {
         1 -> rewardFirst
         2 -> rewardSecond
         3 -> rewardThird
@@ -172,7 +260,10 @@ enum class TrackId(
     }
 
     companion object {
-        fun fromId(id: Int): TrackId = entries.firstOrNull { it.id == id } ?: SUNLINE_OVAL
+        val careerTracks: List<TrackId>
+            get() = entries.filter { !it.isSandbox }
+
+        fun fromId(id: Int): TrackId = careerTracks.firstOrNull { it.id == id } ?: SUNLINE_OVAL
     }
 }
 
@@ -260,15 +351,20 @@ data class PlayerProfile(
     val accentColorArgb: Int = CarPalettes.accentColors.first().argb,
     val upgrades: UpgradeLevels = UpgradeLevels(),
     val steeringSensitivity: Float = 1.0f,
-    val gamepadDeadzone: Float = 0.14f
+    val gamepadDeadzone: Float = 0.14f,
+    val graphics: GraphicsSettings = GraphicsSettings(),
+    val controls: ControlSettings = ControlSettings(),
+    val devModeUnlocked: Boolean = false,
+    val showTelemetryOverlay: Boolean = false
 ) {
     fun isTrackUnlocked(trackId: TrackId): Boolean =
-        trackId.unlockCost == 0 || unlockedTrackIds.contains(trackId.id)
+        if (trackId.isSandbox) devModeUnlocked else (trackId.unlockCost == 0 || unlockedTrackIds.contains(trackId.id))
 }
 
 enum class InputMode {
     TOUCH,
-    GAMEPAD
+    GAMEPAD,
+    SENSOR
 }
 
 data class ControlInput(
@@ -311,6 +407,7 @@ data class RenderSnapshot(
     val mode: RenderMode = RenderMode.MENU_ORBIT,
     val trackId: TrackId = TrackId.SUNLINE_OVAL,
     val biome: TrackBiome = TrackBiome.SUNLIT,
+    val graphics: GraphicsSettings = GraphicsSettings(),
     val cars: List<CarRenderState> = emptyList(),
     val focusCarId: Int = 0,
     val garageYawDeg: Float = 28f,
@@ -344,6 +441,7 @@ enum class RacePhase {
 data class RaceHudSnapshot(
     val phase: RacePhase = RacePhase.IDLE,
     val trackId: TrackId = TrackId.SUNLINE_OVAL,
+    val isSandbox: Boolean = false,
     val isLanRace: Boolean = false,
     val countdownValue: Int = 3,
     val speedKmh: Int = 0,
@@ -358,11 +456,16 @@ data class RaceHudSnapshot(
     val wrongWay: Boolean = false,
     val drifting: Boolean = false,
     val inputMode: InputMode = InputMode.TOUCH,
+    val controlScheme: ControlScheme = ControlScheme.TOUCH,
+    val touchLayout: TouchLayout = TouchLayout.LEGACY,
+    val autoAccelerate: Boolean = false,
     val gamepadName: String? = null,
     val creditsEarned: Int = 0,
     val minimapCars: List<MinimapCarDot> = emptyList(),
     val results: List<RaceResultEntry> = emptyList(),
-    val lanStatusBanner: String? = null
+    val lanStatusBanner: String? = null,
+    val showTelemetryOverlay: Boolean = false,
+    val telemetry: TelemetrySnapshot = TelemetrySnapshot()
 )
 
 data class MinimapCarDot(

@@ -236,4 +236,94 @@ class TarmacZeroCoreTest {
         assertEquals(500f, cx2, 0.001f)
         assertEquals(400f, cy2, 0.001f)
     }
+
+    @Test
+    fun sandboxOval_isFlatHugeExcludedFromCareerAndNeverFinishes() {
+        assertTrue(TrackId.SANDBOX_OVAL.isSandbox)
+        assertEquals(0, TrackId.SANDBOX_OVAL.laps)
+        assertFalse(TrackId.careerTracks.contains(TrackId.SANDBOX_OVAL))
+        assertEquals(TrackId.SUNLINE_OVAL, TrackId.fromId(TrackId.SANDBOX_OVAL.id))
+
+        val sandbox = TrackGenerator.buildTrack(TrackId.SANDBOX_OVAL)
+        assertTrue("Expected huge NASCAR-style oval, got ${sandbox.totalLength}", sandbox.totalLength > 1800f)
+        val minY = sandbox.samples.minOf { it.position.y }
+        val maxY = sandbox.samples.maxOf { it.position.y }
+        assertTrue("Expected flat oval surface, delta=${maxY - minY}", (maxY - minY) < 0.05f)
+
+        val car = com.example.game.physics.CarPhysicsState(
+            id = 0, name = "Sandbox", bodyColorArgb = 0, accentColorArgb = 0,
+            isLocalPlayer = true, isAi = false, isRemote = false,
+            tuning = VehicleTuning.fromUpgrades(UpgradeLevels())
+        )
+        car.resetOnGrid(sandbox, 0)
+        // Drive backward/off-angle and past start line with targetLaps = 0
+        car.headingYaw += kotlin.math.PI.toFloat()
+        car.vx = kotlin.math.sin(car.headingYaw) * 20f
+        car.vz = kotlin.math.cos(car.headingYaw) * 20f
+        car.lap = 12
+        repeat(60) {
+            com.example.game.physics.VehiclePhysics.step(
+                car, com.example.game.model.ControlInput(throttle = 1f),
+                sandbox, 1f / 60f, it * 16L, targetLaps = 0, allowMovement = true
+            )
+            assertFalse("Sandbox must never trigger finish", car.finished)
+            assertFalse("Sandbox must never trigger wrong-way", car.wrongWay)
+        }
+    }
+
+    @Test
+    fun sensorTiltMath_appliesDeadzoneInvertAndBrakeCutAutoAccel() {
+        val math = com.example.game.input.SensorTiltMath
+        // Inside deadzone returns 0
+        assertEquals(0f, math.computeSteerFromTilt(12f, 10f, sensitivity = 1.0f, invert = false), 0.001f)
+        // Positive tilt turns right, invert flips sign
+        val right = math.computeSteerFromTilt(18f, 0f, sensitivity = 1.0f, invert = false)
+        val inverted = math.computeSteerFromTilt(18f, 0f, sensitivity = 1.0f, invert = true)
+        assertTrue(right > 0.2f && right < 1f)
+        assertEquals(-right, inverted, 0.001f)
+        // Clamped to [-1, 1] at high tilt and sensitivity
+        assertEquals(1f, math.computeSteerFromTilt(80f, 0f, sensitivity = 1.4f, invert = false), 0.001f)
+        assertEquals(-1f, math.computeSteerFromTilt(-80f, 0f, sensitivity = 1.4f, invert = false), 0.001f)
+
+        // Auto-accel ON: full throttle until brake is pressed, resumes cleanly on release
+        assertEquals(1f, math.resolveThrottle(manualThrottle = 0f, brake = 0f, autoAccelerate = true), 0.001f)
+        assertEquals(0f, math.resolveThrottle(manualThrottle = 1f, brake = 0.8f, autoAccelerate = true), 0.001f)
+        assertEquals(1f, math.resolveThrottle(manualThrottle = 0f, brake = 0f, autoAccelerate = true), 0.001f)
+        // Auto-accel OFF: strictly follows manual throttle
+        assertEquals(0f, math.resolveThrottle(manualThrottle = 0f, brake = 0f, autoAccelerate = false), 0.001f)
+        assertEquals(0.7f, math.resolveThrottle(manualThrottle = 0.7f, brake = 0f, autoAccelerate = false), 0.001f)
+    }
+
+    @Test
+    fun renderDistanceMath_scalesFogAndCullsHorizonBelowThreshold() {
+        val low = com.example.game.render.RenderDistanceMath.compute(
+            baseFarClip = 700f, biomeFogStart = 120f, biomeFogEnd = 460f,
+            renderDistanceScale = 0.40f, isSandbox = false
+        )
+        assertFalse("Horizon ring should be culled below 55%", low.drawHorizonRing)
+        assertTrue(low.fogStart < low.fogEnd)
+        assertTrue(low.fogEnd <= low.farClip)
+
+        val mid = com.example.game.render.RenderDistanceMath.compute(
+            baseFarClip = 700f, biomeFogStart = 120f, biomeFogEnd = 460f,
+            renderDistanceScale = 0.55f, isSandbox = false
+        )
+        assertTrue("Horizon ring should draw at >= 55%", mid.drawHorizonRing)
+        assertTrue(mid.farClip > low.farClip)
+
+        val sandboxFull = com.example.game.render.RenderDistanceMath.compute(
+            baseFarClip = 1400f, biomeFogStart = 120f, biomeFogEnd = 460f,
+            renderDistanceScale = 1.0f, isSandbox = true
+        )
+        assertTrue(sandboxFull.drawHorizonRing)
+        assertEquals(1400f, sandboxFull.farClip, 0.1f)
+    }
+
+    @Test
+    fun devModeVerifier_rejectsEmptyAndInvalidCodes() {
+        assertFalse(com.example.game.security.DevModeVerifier.verifyCode(""))
+        assertFalse(com.example.game.security.DevModeVerifier.verifyCode("   "))
+        assertFalse(com.example.game.security.DevModeVerifier.verifyCode("wrong-code"))
+        assertFalse(com.example.game.security.DevModeVerifier.verifyCode("123456"))
+    }
 }

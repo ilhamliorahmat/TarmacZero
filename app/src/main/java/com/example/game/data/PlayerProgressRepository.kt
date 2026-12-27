@@ -3,6 +3,7 @@ package com.example.game.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -11,7 +12,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.model.CarPalettes
+import com.example.game.model.ControlScheme
+import com.example.game.model.ControlSettings
+import com.example.game.model.GraphicsSettings
+import com.example.game.model.MsaaLevel
 import com.example.game.model.PlayerProfile
+import com.example.game.model.ShaderTier
+import com.example.game.model.TouchLayout
 import com.example.game.model.TrackId
 import com.example.game.model.UpgradeLevels
 import com.example.game.model.UpgradeType
@@ -35,6 +42,25 @@ class PlayerProgressRepository(private val context: Context) {
         val steeringSensitivity = floatPreferencesKey("steering_sensitivity")
         val gamepadDeadzone = floatPreferencesKey("gamepad_deadzone")
 
+        // Graphics settings
+        val shaderTier = stringPreferencesKey("gfx_shader_tier")
+        val resolutionScale = floatPreferencesKey("gfx_resolution_scale")
+        val msaaLevel = stringPreferencesKey("gfx_msaa_level")
+        val renderDistance = floatPreferencesKey("gfx_render_distance")
+        val fogEnabled = booleanPreferencesKey("gfx_fog_enabled")
+        val glowEnabled = booleanPreferencesKey("gfx_glow_enabled")
+        val speedFovEnabled = booleanPreferencesKey("gfx_speed_fov_enabled")
+
+        // Control settings
+        val controlScheme = stringPreferencesKey("ctrl_scheme")
+        val touchLayout = stringPreferencesKey("ctrl_touch_layout")
+        val autoAccelerate = booleanPreferencesKey("ctrl_auto_accel")
+        val sensorInvert = booleanPreferencesKey("ctrl_sensor_invert")
+
+        // Dev flags
+        val devModeUnlocked = booleanPreferencesKey("dev_mode_unlocked")
+        val showTelemetryOverlay = booleanPreferencesKey("dev_show_telemetry")
+
         fun bestLapKey(trackId: Int) = longPreferencesKey("best_lap_$trackId")
         fun bestPlaceKey(trackId: Int) = intPreferencesKey("best_place_$trackId")
     }
@@ -47,10 +73,26 @@ class PlayerProgressRepository(private val context: Context) {
 
         val bestLaps = mutableMapOf<Int, Long>()
         val bestPlaces = mutableMapOf<Int, Int>()
-        TrackId.entries.forEach { track ->
+        TrackId.careerTracks.forEach { track ->
             prefs[Keys.bestLapKey(track.id)]?.let { if (it > 0L) bestLaps[track.id] = it }
             prefs[Keys.bestPlaceKey(track.id)]?.let { if (it > 0) bestPlaces[track.id] = it }
         }
+
+        val sens = (prefs[Keys.steeringSensitivity] ?: 1.0f).coerceIn(0.6f, 1.4f)
+        val dz = (prefs[Keys.gamepadDeadzone] ?: 0.14f).coerceIn(0.05f, 0.30f)
+
+        val shaderTier = prefs[Keys.shaderTier]?.let { raw ->
+            ShaderTier.entries.firstOrNull { it.name == raw }
+        } ?: ShaderTier.BALANCED
+        val msaaLevel = prefs[Keys.msaaLevel]?.let { raw ->
+            MsaaLevel.entries.firstOrNull { it.name == raw }
+        } ?: MsaaLevel.OFF
+        val controlScheme = prefs[Keys.controlScheme]?.let { raw ->
+            ControlScheme.entries.firstOrNull { it.name == raw }
+        } ?: ControlScheme.TOUCH
+        val touchLayout = prefs[Keys.touchLayout]?.let { raw ->
+            TouchLayout.entries.firstOrNull { it.name == raw }
+        } ?: TouchLayout.LEGACY
 
         PlayerProfile(
             driverName = (prefs[Keys.driverName] ?: "Driver 01").ifBlank { "Driver 01" }.take(16),
@@ -66,8 +108,27 @@ class PlayerProgressRepository(private val context: Context) {
                 turbo = (prefs[Keys.turboLevel] ?: 1).coerceIn(1, 5),
                 brakes = (prefs[Keys.brakesLevel] ?: 1).coerceIn(1, 5)
             ),
-            steeringSensitivity = (prefs[Keys.steeringSensitivity] ?: 1.0f).coerceIn(0.6f, 1.4f),
-            gamepadDeadzone = (prefs[Keys.gamepadDeadzone] ?: 0.14f).coerceIn(0.05f, 0.30f)
+            steeringSensitivity = sens,
+            gamepadDeadzone = dz,
+            graphics = GraphicsSettings(
+                shaderTier = shaderTier,
+                resolutionScale = (prefs[Keys.resolutionScale] ?: 1.0f).coerceIn(0.6f, 1.0f),
+                msaaLevel = msaaLevel,
+                renderDistance = (prefs[Keys.renderDistance] ?: 1.0f).coerceIn(0.35f, 1.0f),
+                fogEnabled = prefs[Keys.fogEnabled] ?: true,
+                glowEffectsEnabled = prefs[Keys.glowEnabled] ?: true,
+                speedFovEnabled = prefs[Keys.speedFovEnabled] ?: true
+            ),
+            controls = ControlSettings(
+                scheme = controlScheme,
+                touchLayout = touchLayout,
+                autoAccelerate = prefs[Keys.autoAccelerate] ?: false,
+                steeringSensitivity = sens,
+                gamepadDeadzone = dz,
+                sensorInvert = prefs[Keys.sensorInvert] ?: false
+            ),
+            devModeUnlocked = prefs[Keys.devModeUnlocked] ?: false,
+            showTelemetryOverlay = prefs[Keys.showTelemetryOverlay] ?: false
         )
     }
 
@@ -105,6 +166,7 @@ class PlayerProgressRepository(private val context: Context) {
     }
 
     suspend fun unlockTrack(trackId: TrackId): Boolean {
+        if (trackId.isSandbox) return false
         var success = false
         context.tarmacDataStore.edit { prefs ->
             val unlocked = (prefs[Keys.unlockedTracks] ?: setOf(TrackId.SUNLINE_OVAL.id.toString())).toMutableSet()
@@ -129,6 +191,7 @@ class PlayerProgressRepository(private val context: Context) {
         bestLapMs: Long?,
         creditsEarned: Int
     ) {
+        if (trackId.isSandbox) return
         context.tarmacDataStore.edit { prefs ->
             val currentCredits = prefs[Keys.credits] ?: 350
             prefs[Keys.credits] = (currentCredits + creditsEarned).coerceAtLeast(0)
@@ -149,10 +212,41 @@ class PlayerProgressRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateControlSettings(steeringSensitivity: Float, gamepadDeadzone: Float) {
+    suspend fun updateControlSettings(settings: ControlSettings) {
         context.tarmacDataStore.edit { prefs ->
-            prefs[Keys.steeringSensitivity] = steeringSensitivity.coerceIn(0.6f, 1.4f)
-            prefs[Keys.gamepadDeadzone] = gamepadDeadzone.coerceIn(0.05f, 0.30f)
+            prefs[Keys.controlScheme] = settings.scheme.name
+            prefs[Keys.touchLayout] = settings.touchLayout.name
+            prefs[Keys.autoAccelerate] = settings.autoAccelerate
+            prefs[Keys.steeringSensitivity] = settings.steeringSensitivity.coerceIn(0.6f, 1.4f)
+            prefs[Keys.gamepadDeadzone] = settings.gamepadDeadzone.coerceIn(0.05f, 0.30f)
+            prefs[Keys.sensorInvert] = settings.sensorInvert
+        }
+    }
+
+    suspend fun updateGraphicsSettings(settings: GraphicsSettings) {
+        context.tarmacDataStore.edit { prefs ->
+            prefs[Keys.shaderTier] = settings.shaderTier.name
+            prefs[Keys.resolutionScale] = settings.resolutionScale.coerceIn(0.6f, 1.0f)
+            prefs[Keys.msaaLevel] = settings.msaaLevel.name
+            prefs[Keys.renderDistance] = settings.renderDistance.coerceIn(0.35f, 1.0f)
+            prefs[Keys.fogEnabled] = settings.fogEnabled
+            prefs[Keys.glowEnabled] = settings.glowEffectsEnabled
+            prefs[Keys.speedFovEnabled] = settings.speedFovEnabled
+        }
+    }
+
+    suspend fun setDevModeUnlocked(unlocked: Boolean) {
+        context.tarmacDataStore.edit { prefs ->
+            prefs[Keys.devModeUnlocked] = unlocked
+            if (!unlocked) {
+                prefs[Keys.showTelemetryOverlay] = false
+            }
+        }
+    }
+
+    suspend fun setShowTelemetryOverlay(show: Boolean) {
+        context.tarmacDataStore.edit { prefs ->
+            prefs[Keys.showTelemetryOverlay] = show
         }
     }
 
@@ -167,7 +261,7 @@ class PlayerProgressRepository(private val context: Context) {
             prefs.remove(Keys.tiresLevel)
             prefs.remove(Keys.turboLevel)
             prefs.remove(Keys.brakesLevel)
-            TrackId.entries.forEach { track ->
+            TrackId.careerTracks.forEach { track ->
                 prefs.remove(Keys.bestLapKey(track.id))
                 prefs.remove(Keys.bestPlaceKey(track.id))
             }

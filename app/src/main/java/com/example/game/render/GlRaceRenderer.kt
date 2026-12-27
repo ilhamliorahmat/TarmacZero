@@ -6,6 +6,7 @@ import android.opengl.Matrix
 import com.example.game.model.CarRenderState
 import com.example.game.model.RenderMode
 import com.example.game.model.RenderSnapshot
+import com.example.game.model.ShaderTier
 import com.example.game.model.TrackBiome
 import com.example.game.model.TrackId
 import com.example.game.model.colorArgbToFloats
@@ -17,14 +18,60 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
+data class RenderDistanceParams(
+    val farClip: Float,
+    val fogStart: Float,
+    val fogEnd: Float,
+    val drawHorizonRing: Boolean
+)
+
+object RenderDistanceMath {
+    fun compute(
+        baseFarClip: Float,
+        biomeFogStart: Float,
+        biomeFogEnd: Float,
+        renderDistanceScale: Float,
+        isSandbox: Boolean
+    ): RenderDistanceParams {
+        val scale = renderDistanceScale.coerceIn(0.35f, 1.0f)
+        val minFar = if (isSandbox) 220f else 140f
+        val farClip = (baseFarClip * scale).coerceIn(minFar, baseFarClip.coerceAtLeast(minFar))
+        val effectiveFogEnd = minOf(farClip * 0.94f, biomeFogEnd * (0.45f + scale * 0.55f)).coerceAtLeast(minFar * 0.72f)
+        val effectiveFogStart = minOf(effectiveFogEnd - 25f, biomeFogStart * scale).coerceAtLeast(24f)
+        return RenderDistanceParams(
+            farClip = farClip,
+            fogStart = effectiveFogStart,
+            fogEnd = effectiveFogEnd,
+            drawHorizonRing = scale >= 0.55f
+        )
+    }
+}
+
+data class RendererTelemetrySample(
+    val fps: Int,
+    val frameTimeMs: Float,
+    val glRenderer: String,
+    val maxMsaaSamples: Int,
+    val activeMsaaSamples: Int,
+    val renderWidthPx: Int,
+    val renderHeightPx: Int,
+    val farClipM: Float,
+    val fogStartM: Float,
+    val fogEndM: Float,
+    val horizonRingDrawn: Boolean,
+    val shaderTier: ShaderTier
+)
+
 class GlRaceRenderer(
-    private val onAdvanceFrame: (Float) -> RenderSnapshot
+    private val onAdvanceFrame: (Float) -> RenderSnapshot,
+    private val onTelemetrySample: (RendererTelemetrySample) -> Unit = {}
 ) : GLSurfaceView.Renderer {
 
     private var shader: ShaderProgram? = null
     private var carMeshes: CarMeshSet? = null
     private var garagePlatform: GlMesh? = null
-    private val trackMeshes = mutableMapOf<Pair<TrackId, TrackBiome>, GlMesh>()
+    private val trackMeshes = mutableMapOf<Pair<TrackId, TrackBiome>, TrackMeshBundle>()
+    private val offscreenTarget = OffscreenRenderTarget()
 
     private val viewMatrix = FloatArray(16)
     private val projMatrix = FloatArray(16)
@@ -37,19 +84,38 @@ class GlRaceRenderer(
     private var camYaw = 0f
     private var camY = 4.35f
     private var camDist = 9.4f
+    private var camPosX = 0f
+    private var camPosY = 4.35f
+    private var camPosZ = -9.4f
     private var camInitialized = false
     private var lastMode: RenderMode? = null
     private var lastFocusX = 0f
     private var lastFocusZ = 0f
     private var lastFrameTimeNanos: Long = 0L
     private var aspectRatio = 16f / 9f
+    private var surfaceWidth = 1280
+    private var surfaceHeight = 720
+    private var glRendererName = "Unknown"
+
+    // Rolling FPS sampler
+    private var fpsAccumSec = 0f
+    private var fpsFrameCount = 0
+    private var lastReportedFps = 60
+    private var lastReportedFrameMs = 16.6f
+    private var lastFarClip = 680f
+    private var lastFogStart = 120f
+    private var lastFogEnd = 460f
+    private var lastHorizonDrawn = true
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glCullFace(GLES30.GL_BACK)
 
-        // Rebuild cleanly on context recreation
+        glRendererName = GLES30.glGetString(GLES30.GL_RENDERER)?.take(42) ?: "Unknown"
+        offscreenTarget.releaseBuffers()
+        offscreenTarget.queryHardwareCapabilities()
+
         shader = ShaderProgram()
         carMeshes = ProceduralGeometryFactory.buildCarMeshes()
         garagePlatform = ProceduralGeometryFactory.buildGaragePlatform()
@@ -64,8 +130,10 @@ class GlRaceRenderer(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        GLES30.glViewport(0, 0, width, height.coerceAtLeast(1))
-        aspectRatio = width.toFloat() / height.coerceAtLeast(1).toFloat()
+        surfaceWidth = width.coerceAtLeast(1)
+        surfaceHeight = height.coerceAtLeast(1)
+        GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        aspectRatio = surfaceWidth.toFloat() / surfaceHeight.toFloat()
         Matrix.perspectiveM(projMatrix, 0, 56f, aspectRatio, 0.35f, 680f)
     }
 
@@ -78,26 +146,64 @@ class GlRaceRenderer(
         }
         lastFrameTimeNanos = nowNanos
 
-        // Advance physics synchronously locked to hardware VSync before drawing
         val snap = onAdvanceFrame(frameDt)
         val s = shader ?: return
         val cars = carMeshes ?: return
+        val gfx = snap.graphics
 
         if (lastMode != snap.mode) {
             camInitialized = false
             lastMode = snap.mode
         }
 
+        offscreenTarget.prepareAndBind(
+            surfW = surfaceWidth,
+            surfH = surfaceHeight,
+            resolutionScale = gfx.resolutionScale,
+            requestedSamples = gfx.msaaLevel.samples
+        )
+
         s.use()
+        GLES30.glUniform1f(s.uShaderTier, gfx.shaderTier.index.toFloat())
+        GLES30.glUniform1f(s.uFogEnabled, if (gfx.fogEnabled) 1f else 0f)
+        GLES30.glUniform1f(s.uGlowEnabled, if (gfx.glowEffectsEnabled) 1f else 0f)
 
         when (snap.mode) {
             RenderMode.GARAGE_PREVIEW -> drawGarage(s, cars, snap)
             RenderMode.MENU_ORBIT -> drawWorldScene(s, cars, snap, isMenuOrbit = true, frameDt = frameDt)
             RenderMode.RACE_CHASE -> drawWorldScene(s, cars, snap, isMenuOrbit = false, frameDt = frameDt)
         }
+
+        offscreenTarget.finishAndBlitToScreen()
+
+        // Report rolling telemetry roughly twice per second
+        fpsAccumSec += frameDt
+        fpsFrameCount++
+        if (fpsAccumSec >= 0.45f) {
+            lastReportedFps = (fpsFrameCount / fpsAccumSec).toInt().coerceAtLeast(1)
+            lastReportedFrameMs = (fpsAccumSec / fpsFrameCount) * 1000f
+            fpsAccumSec = 0f
+            fpsFrameCount = 0
+            onTelemetrySample(
+                RendererTelemetrySample(
+                    fps = lastReportedFps,
+                    frameTimeMs = lastReportedFrameMs,
+                    glRenderer = glRendererName,
+                    maxMsaaSamples = offscreenTarget.maxSupportedSamples,
+                    activeMsaaSamples = offscreenTarget.activeSamples,
+                    renderWidthPx = offscreenTarget.renderWidth,
+                    renderHeightPx = offscreenTarget.renderHeight,
+                    farClipM = lastFarClip,
+                    fogStartM = lastFogStart,
+                    fogEndM = lastFogEnd,
+                    horizonRingDrawn = lastHorizonDrawn,
+                    shaderTier = gfx.shaderTier
+                )
+            )
+        }
     }
 
-    private fun ensureTrackMesh(trackId: TrackId, biome: TrackBiome): GlMesh {
+    private fun ensureTrackMesh(trackId: TrackId, biome: TrackBiome): TrackMeshBundle {
         return trackMeshes.getOrPut(trackId to biome) {
             ProceduralGeometryFactory.buildTrackMesh(TrackGenerator.getTrack(trackId), biome)
         }
@@ -108,25 +214,31 @@ class GlRaceRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
         Matrix.perspectiveM(projMatrix, 0, 42f, aspectRatio, 0.35f, 120f)
+        camPosX = 0f
+        camPosY = 2.55f
+        camPosZ = 6.45f
         Matrix.setLookAtM(
             viewMatrix, 0,
-            0f, 2.55f, 6.45f,
+            camPosX, camPosY, camPosZ,
             0f, 0.65f, 0f,
             0f, 1f, 0f
         )
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         GLES30.glUniform3f(s.uLightDir, 0.48f, 0.80f, 0.56f)
+        GLES30.glUniform3f(s.uCameraPos, camPosX, camPosY, camPosZ)
         GLES30.glUniform3f(s.uFogColor, 0.06f, 0.085f, 0.115f)
         GLES30.glUniform1f(s.uFogStart, 20f)
         GLES30.glUniform1f(s.uFogEnd, 65f)
+        lastFarClip = 120f
+        lastFogStart = 20f
+        lastFogEnd = 65f
+        lastHorizonDrawn = false
 
-        // Turntable
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.rotateM(modelMatrix, 0, snap.garageYawDeg, 0f, 1f, 0f)
         drawMesh(s, garagePlatform ?: return, modelMatrix, tintArgb = null, brakeGlow = 0f)
 
-        // Preview car
         val previewCar = CarRenderState(
             id = 0,
             name = "Preview",
@@ -160,26 +272,41 @@ class GlRaceRenderer(
     ) {
         val biome = snap.biome
         val sky = biome.sky
+        val gfx = snap.graphics
         GLES30.glClearColor(sky.r, sky.g, sky.b, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        val focusCar = snap.cars.firstOrNull { it.id == snap.focusCarId } ?: snap.cars.firstOrNull()
+        val trackBundle = ensureTrackMesh(snap.trackId, biome)
+        val distParams = RenderDistanceMath.compute(
+            baseFarClip = trackBundle.recommendedFarClip,
+            biomeFogStart = biome.fogStart,
+            biomeFogEnd = biome.fogEnd,
+            renderDistanceScale = gfx.renderDistance,
+            isSandbox = snap.trackId.isSandbox
+        )
+        lastFarClip = distParams.farClip
+        lastFogStart = distParams.fogStart
+        lastFogEnd = distParams.fogEnd
+        lastHorizonDrawn = distParams.drawHorizonRing
 
+        val focusCar = snap.cars.firstOrNull { it.id == snap.focusCarId } ?: snap.cars.firstOrNull()
         val fov = if (isMenuOrbit || focusCar == null) {
             50f
-        } else {
+        } else if (gfx.speedFovEnabled) {
             (54f + (kotlin.math.abs(focusCar.speedMps) / 55f) * 10f).coerceIn(54f, 65f)
+        } else {
+            55f
         }
-        Matrix.perspectiveM(projMatrix, 0, fov, aspectRatio, 0.35f, 680f)
+        Matrix.perspectiveM(projMatrix, 0, fov, aspectRatio, 0.35f, distParams.farClip)
 
         if (isMenuOrbit) {
             val track = TrackGenerator.getTrack(snap.trackId)
             val anchor = track.sampleAt(0).position
             val orbitAngle = snap.menuTimeSec * 0.28f
-            val tx = anchor.x + sin(orbitAngle) * 12.5f
-            val tz = anchor.z + cos(orbitAngle) * 12.5f - 6.0f
-            val ty = anchor.y + 4.8f
-            Matrix.setLookAtM(viewMatrix, 0, tx, ty, tz, anchor.x, anchor.y + 0.9f, anchor.z - 5.5f, 0f, 1f, 0f)
+            camPosX = anchor.x + sin(orbitAngle) * 12.5f
+            camPosZ = anchor.z + cos(orbitAngle) * 12.5f - 6.0f
+            camPosY = anchor.y + 4.8f
+            Matrix.setLookAtM(viewMatrix, 0, camPosX, camPosY, camPosZ, anchor.x, anchor.y + 0.9f, anchor.z - 5.5f, 0f, 1f, 0f)
         } else if (focusCar != null) {
             val dxJump = focusCar.x - lastFocusX
             val dzJump = focusCar.z - lastFocusZ
@@ -197,7 +324,6 @@ class GlRaceRenderer(
                 camDist = desiredDist
                 camInitialized = true
             } else {
-                // Heading-locked smooth yaw + distance keeps the car rock-steady in the viewport at top speed
                 val yawAlpha = 1f - exp(-9.0f * frameDt)
                 val heightAlpha = 1f - exp(-10.0f * frameDt)
                 val distAlpha = 1f - exp(-5.0f * frameDt)
@@ -206,28 +332,37 @@ class GlRaceRenderer(
                 camDist += (desiredDist - camDist) * distAlpha
             }
 
-            val cx = focusCar.x - sin(camYaw) * camDist
-            val cz = focusCar.z - cos(camYaw) * camDist
+            camPosX = focusCar.x - sin(camYaw) * camDist
+            camPosY = camY
+            camPosZ = focusCar.z - cos(camYaw) * camDist
             val lookX = focusCar.x + sin(camYaw) * 6.5f
             val lookY = focusCar.y + 1.15f
             val lookZ = focusCar.z + cos(camYaw) * 6.5f
-            Matrix.setLookAtM(viewMatrix, 0, cx, camY, cz, lookX, lookY, lookZ, 0f, 1f, 0f)
+            Matrix.setLookAtM(viewMatrix, 0, camPosX, camPosY, camPosZ, lookX, lookY, lookZ, 0f, 1f, 0f)
         } else {
-            Matrix.setLookAtM(viewMatrix, 0, 0f, 8f, -16f, 0f, 0f, 10f, 0f, 1f, 0f)
+            camPosX = 0f
+            camPosY = 8f
+            camPosZ = -16f
+            Matrix.setLookAtM(viewMatrix, 0, camPosX, camPosY, camPosZ, 0f, 0f, 10f, 0f, 1f, 0f)
         }
 
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         GLES30.glUniform3f(s.uLightDir, biome.lightX, biome.lightY, biome.lightZ)
+        GLES30.glUniform3f(s.uCameraPos, camPosX, camPosY, camPosZ)
         GLES30.glUniform3f(s.uFogColor, sky.r, sky.g, sky.b)
-        GLES30.glUniform1f(s.uFogStart, biome.fogStart)
-        GLES30.glUniform1f(s.uFogEnd, biome.fogEnd)
+        GLES30.glUniform1f(s.uFogStart, distParams.fogStart)
+        GLES30.glUniform1f(s.uFogEnd, distParams.fogEnd)
 
-        // Track
+        // Track main surface + props + barriers
         Matrix.setIdentityM(modelMatrix, 0)
-        drawMesh(s, ensureTrackMesh(snap.trackId, biome), modelMatrix, tintArgb = null, brakeGlow = 0f)
+        drawMesh(s, trackBundle.mainMesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
 
-        // Cars (already VSync-interpolated by GameEngine.advanceFrame)
+        // Skip horizon mountain ring draw entirely at very low Render Distance (< 55%)
+        if (distParams.drawHorizonRing) {
+            drawMesh(s, trackBundle.horizonRingMesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
+        }
+
         for (car in snap.cars) {
             drawCar(s, cars, car)
         }
@@ -251,14 +386,13 @@ class GlRaceRenderer(
             brakeGlow = if (car.braking) 0.85f else 0.06f
         )
 
-        // 4 wheels: front steered + all spun
         val wheelSteerDeg = Math.toDegrees(car.wheelSteer.toDouble()).toFloat()
         val wheelSpinDeg = Math.toDegrees(car.wheelSpin.toDouble()).toFloat()
         val corners = arrayOf(
-            floatArrayOf(0.95f, 0.38f, 1.24f, 1f),   // Front Left
-            floatArrayOf(-0.95f, 0.38f, 1.24f, 1f),  // Front Right
-            floatArrayOf(0.96f, 0.38f, -1.26f, 0f),  // Rear Left
-            floatArrayOf(-0.96f, 0.38f, -1.26f, 0f)  // Rear Right
+            floatArrayOf(0.95f, 0.38f, 1.24f, 1f),
+            floatArrayOf(-0.95f, 0.38f, 1.24f, 1f),
+            floatArrayOf(0.96f, 0.38f, -1.26f, 0f),
+            floatArrayOf(-0.96f, 0.38f, -1.26f, 0f)
         )
         for (c in corners) {
             Matrix.translateM(wheelModelMatrix, 0, modelMatrix, 0, c[0], c[1], c[2])

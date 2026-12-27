@@ -229,7 +229,11 @@ fun MainMenuScreen(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (inputMode == InputMode.GAMEPAD) (gamepadName ?: "Gamepad") else "Touch",
+                    text = when (inputMode) {
+                        InputMode.GAMEPAD -> gamepadName ?: "Gamepad"
+                        InputMode.SENSOR -> "Sensor"
+                        InputMode.TOUCH -> "Touch"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = AsphaltWhite
                 )

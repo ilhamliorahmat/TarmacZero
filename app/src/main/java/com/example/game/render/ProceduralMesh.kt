@@ -248,6 +248,17 @@ class CarMeshSet(
     }
 }
 
+class TrackMeshBundle(
+    val mainMesh: GlMesh,
+    val horizonRingMesh: GlMesh,
+    val recommendedFarClip: Float
+) {
+    fun release() {
+        mainMesh.release()
+        horizonRingMesh.release()
+    }
+}
+
 object ProceduralGeometryFactory {
 
     fun buildCarMeshes(): CarMeshSet {
@@ -378,7 +389,7 @@ object ProceduralGeometryFactory {
         return true
     }
 
-    fun buildTrackMesh(track: TrackDefinition, biome: TrackBiome = track.trackId.defaultBiome): GlMesh {
+    fun buildTrackMesh(track: TrackDefinition, biome: TrackBiome = track.trackId.defaultBiome): TrackMeshBundle {
         val mb = MeshBuilder(32768)
         val n = track.sampleCount
         val rw = track.roadHalfWidth
@@ -666,22 +677,28 @@ object ProceduralGeometryFactory {
             mb.addOrientedBox(podPos - start.forward * 0.15f, start.forward, 0.42f, 0.26f, 0.08f, 0.95f, 0.24f, 0.18f)
         }
 
-        // Wide biome ground floor far beneath track to eliminate horizon gaps
+        // Wide biome ground floor dynamically sized so huge sandbox ovals never hit an edge
         val cx = (track.minX + track.maxX) * 0.5f
         val cz = (track.minZ + track.maxZ) * 0.5f
+        val halfSpanX = (track.maxX - track.minX) * 0.5f
+        val halfSpanZ = (track.maxZ - track.minZ) * 0.5f
+        val halfSpan = maxOf(halfSpanX, halfSpanZ)
+        val floorHalf = maxOf(620f, halfSpan * 2.4f)
         val g = biome.ground
         mb.addQuad(
-            Vec3(cx - 620f, -4.2f, cz - 620f),
-            Vec3(cx - 620f, -4.2f, cz + 620f),
-            Vec3(cx + 620f, -4.2f, cz + 620f),
-            Vec3(cx + 620f, -4.2f, cz - 620f),
+            Vec3(cx - floorHalf, -4.2f, cz - floorHalf),
+            Vec3(cx - floorHalf, -4.2f, cz + floorHalf),
+            Vec3(cx + floorHalf, -4.2f, cz + floorHalf),
+            Vec3(cx + floorHalf, -4.2f, cz - floorHalf),
             g.r, g.g, g.b
         )
 
-        // Low-poly distant mountain/hill ring framing the horizon
+        // Separate low-poly distant mountain/hill ring so low Render Distance skips drawing it
+        val ringMb = MeshBuilder(4096)
         val ringSegments = 36
         val baseY = -4.2f
-        val baseRadius = 305f
+        val baseRadius = maxOf(305f, halfSpan + 175f)
+        val recommendedFarClip = maxOf(680f, halfSpan + baseRadius + 140f)
         for (i in 0 until ringSegments) {
             val a0 = (i.toFloat() / ringSegments) * (2f * PI.toFloat())
             val a1 = ((i + 1).toFloat() / ringSegments) * (2f * PI.toFloat())
@@ -697,16 +714,19 @@ object ProceduralGeometryFactory {
             val p1 = Vec3(cx + sin(a1) * baseRadius, baseY, cz + cos(a1) * baseRadius)
             val peak = Vec3(cx + sin(aMid) * rPeak, baseY + peakH, cz + cos(aMid) * rPeak)
             val col = if (i % 2 == 0) biome.mountainA else biome.mountainB
-            // Wound (p1, p0, peak) so normal points inward toward track center
-            mb.addTriangle(p1, p0, peak, col.r, col.g, col.b)
-            // Overlapping mid-ridge shoulder for fuller silhouette
+            ringMb.addTriangle(p1, p0, peak, col.r, col.g, col.b)
+
             val rSub = baseRadius + 18f
             val subPeak = Vec3(cx + sin(a0) * rSub, baseY + peakH * 0.62f, cz + cos(a0) * rSub)
             val colSub = if (i % 2 == 0) biome.mountainB else biome.mountainA
             val pPrev = Vec3(cx + sin(a0 - 0.14f) * baseRadius, baseY, cz + cos(a0 - 0.14f) * baseRadius)
-            mb.addTriangle(p1, pPrev, subPeak, colSub.r * 0.94f, colSub.g * 0.94f, colSub.b * 0.94f)
+            ringMb.addTriangle(p1, pPrev, subPeak, colSub.r * 0.94f, colSub.g * 0.94f, colSub.b * 0.94f)
         }
 
-        return GlMesh(mb.toFloatArray())
+        return TrackMeshBundle(
+            mainMesh = GlMesh(mb.toFloatArray()),
+            horizonRingMesh = GlMesh(ringMb.toFloatArray()),
+            recommendedFarClip = recommendedFarClip
+        )
     }
 }

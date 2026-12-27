@@ -9,9 +9,13 @@ class ShaderProgram {
     val uMvpMatrix: Int
     val uModelMatrix: Int
     val uLightDir: Int
+    val uCameraPos: Int
     val uFogColor: Int
     val uFogStart: Int
     val uFogEnd: Int
+    val uFogEnabled: Int
+    val uGlowEnabled: Int
+    val uShaderTier: Int
     val uTintColor: Int
     val uUseTint: Int
     val uBrakeGlow: Int
@@ -37,9 +41,13 @@ class ShaderProgram {
         uMvpMatrix = GLES30.glGetUniformLocation(programId, "uMvpMatrix")
         uModelMatrix = GLES30.glGetUniformLocation(programId, "uModelMatrix")
         uLightDir = GLES30.glGetUniformLocation(programId, "uLightDir")
+        uCameraPos = GLES30.glGetUniformLocation(programId, "uCameraPos")
         uFogColor = GLES30.glGetUniformLocation(programId, "uFogColor")
         uFogStart = GLES30.glGetUniformLocation(programId, "uFogStart")
         uFogEnd = GLES30.glGetUniformLocation(programId, "uFogEnd")
+        uFogEnabled = GLES30.glGetUniformLocation(programId, "uFogEnabled")
+        uGlowEnabled = GLES30.glGetUniformLocation(programId, "uGlowEnabled")
+        uShaderTier = GLES30.glGetUniformLocation(programId, "uShaderTier")
         uTintColor = GLES30.glGetUniformLocation(programId, "uTintColor")
         uUseTint = GLES30.glGetUniformLocation(programId, "uUseTint")
         uBrakeGlow = GLES30.glGetUniformLocation(programId, "uBrakeGlow")
@@ -77,6 +85,7 @@ class ShaderProgram {
             uniform mat4 uMvpMatrix;
             uniform mat4 uModelMatrix;
 
+            out vec3 vWorldPos;
             out vec3 vWorldNormal;
             out vec4 vColor;
             out float vViewDist;
@@ -85,6 +94,7 @@ class ShaderProgram {
                 vec4 worldPos = uModelMatrix * vec4(aPosition, 1.0);
                 vec4 clipPos = uMvpMatrix * vec4(aPosition, 1.0);
                 gl_Position = clipPos;
+                vWorldPos = worldPos.xyz;
                 vWorldNormal = normalize(mat3(uModelMatrix) * aNormal);
                 vColor = aColor;
                 vViewDist = length(clipPos.xyz);
@@ -93,14 +103,19 @@ class ShaderProgram {
 
         private const val FRAGMENT_SHADER = """#version 300 es
             precision mediump float;
+            in vec3 vWorldPos;
             in vec3 vWorldNormal;
             in vec4 vColor;
             in float vViewDist;
 
             uniform vec3 uLightDir;
+            uniform vec3 uCameraPos;
             uniform vec3 uFogColor;
             uniform float uFogStart;
             uniform float uFogEnd;
+            uniform float uFogEnabled;
+            uniform float uGlowEnabled;
+            uniform float uShaderTier; // 0 = Low, 1 = Balanced, 2 = High
             uniform vec4 uTintColor;
             uniform float uUseTint;
             uniform float uBrakeGlow;
@@ -113,16 +128,33 @@ class ShaderProgram {
                 vec3 l = normalize(uLightDir);
                 float ndl = max(dot(n, l), 0.0);
 
-                // Hemisphere sky/ground ambient + crisp daylight key light
-                float hemi = 0.5 + 0.5 * n.y;
-                vec3 ambient = mix(vec3(0.24, 0.27, 0.31), vec3(0.56, 0.62, 0.72), hemi);
-                vec3 diffuse = vec3(0.98, 0.94, 0.86) * ndl * 0.68;
-                vec3 lit = baseColor * (ambient * 0.78 + diffuse);
+                vec3 lit;
+                if (uShaderTier < 0.5) {
+                    // Low: fast single-light ambient + diffuse
+                    lit = baseColor * (0.48 + ndl * 0.58);
+                } else {
+                    // Balanced & High: hemisphere sky/ground ambient + warm directional key
+                    float hemi = 0.5 + 0.5 * n.y;
+                    vec3 ambient = mix(vec3(0.24, 0.27, 0.31), vec3(0.56, 0.62, 0.72), hemi);
+                    vec3 diffuse = vec3(0.98, 0.94, 0.86) * ndl * 0.68;
+                    lit = baseColor * (ambient * 0.78 + diffuse);
 
-                // Slight emissive boost for brake lights when flagged via alpha marker
-                lit += vec3(0.95, 0.14, 0.08) * uBrakeGlow;
+                    if (uShaderTier > 1.5) {
+                        // High: Blinn-Phong specular highlight + subtle grazing rim light
+                        vec3 v = normalize(uCameraPos - vWorldPos);
+                        vec3 h = normalize(l + v);
+                        float specPower = mix(22.0, 48.0, uUseTint);
+                        float specStrength = mix(0.10, 0.36, uUseTint);
+                        float spec = pow(max(dot(n, h), 0.0), specPower) * specStrength;
+                        float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * mix(0.04, 0.22, uUseTint);
+                        lit += vec3(1.0, 0.96, 0.90) * spec + uFogColor * rim;
+                    }
+                }
 
-                float fogFactor = clamp((vViewDist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 1.0);
+                // Toggleable brake/emissive glow
+                lit += vec3(0.95, 0.14, 0.08) * (uBrakeGlow * uGlowEnabled);
+
+                float fogFactor = clamp((vViewDist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 1.0) * uFogEnabled;
                 vec3 finalRgb = mix(lit, uFogColor, fogFactor);
                 fragColor = vec4(finalRgb, 1.0);
             }

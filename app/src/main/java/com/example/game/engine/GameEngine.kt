@@ -3,9 +3,14 @@ package com.example.game.engine
 import android.content.Context
 import com.example.game.data.PlayerProgressRepository
 import com.example.game.input.InputManager
+import com.example.game.input.SensorSteeringController
 import com.example.game.model.CarPalettes
 import com.example.game.model.CarRenderState
+import com.example.game.model.ControlInput
+import com.example.game.model.ControlScheme
+import com.example.game.model.ControlSettings
 import com.example.game.model.DiscoveredHost
+import com.example.game.model.GraphicsSettings
 import com.example.game.model.LanUiState
 import com.example.game.model.LobbyPlayer
 import com.example.game.model.MinimapCarDot
@@ -16,6 +21,7 @@ import com.example.game.model.RaceResultEntry
 import com.example.game.model.RenderMode
 import com.example.game.model.RenderSnapshot
 import com.example.game.model.ScreenRoute
+import com.example.game.model.TelemetrySnapshot
 import com.example.game.model.TrackBiome
 import com.example.game.model.TrackId
 import com.example.game.model.UpgradeType
@@ -25,6 +31,8 @@ import com.example.game.physics.CarAiController
 import com.example.game.physics.CarPhysicsState
 import com.example.game.physics.VehiclePhysics
 import com.example.game.physics.VehicleTuning
+import com.example.game.render.RendererTelemetrySample
+import com.example.game.security.DevModeVerifier
 import com.example.game.track.TrackDefinition
 import com.example.game.track.TrackGenerator
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +52,10 @@ class GameEngine(context: Context) {
     val repository = PlayerProgressRepository(context.applicationContext)
 
     val inputManager = InputManager(onPauseToggle = { togglePause() })
+    val sensorController = SensorSteeringController(context.applicationContext) { tiltDeg, steer ->
+        inputManager.updateSensorInput(tiltDeg, steer)
+    }
+    val hasGyroscope: Boolean = sensorController.hasGyroscope
 
     private val _screen = MutableStateFlow(ScreenRoute.MAIN_MENU)
     val screen: StateFlow<ScreenRoute> = _screen.asStateFlow()
@@ -54,8 +66,15 @@ class GameEngine(context: Context) {
     private val _hud = MutableStateFlow(RaceHudSnapshot())
     val hud: StateFlow<RaceHudSnapshot> = _hud.asStateFlow()
 
+    private val _telemetry = MutableStateFlow(TelemetrySnapshot())
+    val telemetry: StateFlow<TelemetrySnapshot> = _telemetry.asStateFlow()
+
     private val _racePhase = MutableStateFlow(RacePhase.IDLE)
     val racePhaseState: StateFlow<RacePhase> = _racePhase.asStateFlow()
+
+    @Volatile private var lastRendererSample: RendererTelemetrySample? = null
+    @Volatile private var lastPolledInput = ControlInput()
+    @Volatile private var menuTelemetryAccumSec = 0f
 
     private val _garageYawDeg = MutableStateFlow(30f)
     @Volatile private var garageDragging = false
@@ -104,11 +123,14 @@ class GameEngine(context: Context) {
     private var menuTimeSec: Float = 0f
 
     init {
+        inputManager.setGyroscopeAvailable(hasGyroscope)
         inputManager.hasConnectedGamepad()
         scope.launch {
             repository.profileFlow.collect { p ->
                 _profile.value = p
-                inputManager.updateControlTuning(p.steeringSensitivity, p.gamepadDeadzone)
+                inputManager.applyControlSettings(p.controls)
+                sensorController.updateTuning(p.controls.steeringSensitivity, p.controls.sensorInvert)
+                updateSensorLifecycle()
                 if (_screen.value == ScreenRoute.LAN_LOBBY) {
                     lanManager.updateHostProfile(p)
                 }
@@ -123,6 +145,34 @@ class GameEngine(context: Context) {
             }
         }
         setupMenuPreviewCars()
+    }
+
+    fun onRendererTelemetry(sample: RendererTelemetrySample) {
+        lastRendererSample = sample
+    }
+
+    fun onAppResume() {
+        inputManager.hasConnectedGamepad()
+        updateSensorLifecycle()
+    }
+
+    fun onAppPause() {
+        sensorController.stop()
+    }
+
+    fun recalibrateSensorCenter() {
+        sensorController.recalibrateCenter()
+    }
+
+    private fun updateSensorLifecycle() {
+        val wantSensor = hasGyroscope &&
+            (_profile.value.controls.scheme == ControlScheme.SENSOR) &&
+            (_screen.value == ScreenRoute.RACING || _screen.value == ScreenRoute.SETTINGS)
+        if (wantSensor) {
+            sensorController.start()
+        } else {
+            sensorController.stop()
+        }
     }
 
     private fun setupMenuPreviewCars() {
@@ -174,6 +224,8 @@ class GameEngine(context: Context) {
             lanManager.leaveSession()
         }
         _screen.value = route
+        inputManager.setInRaceActive(route == ScreenRoute.RACING)
+        updateSensorLifecycle()
         publishRenderSnapshot()
     }
 
@@ -192,7 +244,13 @@ class GameEngine(context: Context) {
         startSinglePlayerRace(TrackId.SUNLINE_OVAL, randomBiome)
     }
 
+    fun startSandboxTest(biome: TrackBiome = TrackId.SANDBOX_OVAL.defaultBiome) {
+        if (!_profile.value.devModeUnlocked) return
+        startSinglePlayerRace(TrackId.SANDBOX_OVAL, biome)
+    }
+
     fun startSinglePlayerRace(trackId: TrackId, biome: TrackBiome = trackId.defaultBiome) {
+        if (trackId.isSandbox && !_profile.value.devModeUnlocked) return
         lanManager.leaveSession()
         val p = _profile.value
         synchronized(simLock) {
@@ -217,31 +275,34 @@ class GameEngine(context: Context) {
             playerCar.resetOnGrid(activeTrack, 0)
             activeCars.add(playerCar)
 
-            val laneOffsets = listOf(-0.6f, 0.55f, -0.15f)
-            for (i in 0 until 3) {
-                val (body, accent) = CarPalettes.aiColors[i]
-                val skill = when (trackId) {
-                    TrackId.SUNLINE_OVAL -> 0.88f + i * 0.04f
-                    TrackId.RIDGE_SWITCHBACK -> 0.86f + i * 0.045f
+            if (!trackId.isSandbox) {
+                val laneOffsets = listOf(-0.6f, 0.55f, -0.15f)
+                for (i in 0 until 3) {
+                    val (body, accent) = CarPalettes.aiColors[i]
+                    val skill = when (trackId) {
+                        TrackId.SUNLINE_OVAL -> 0.88f + i * 0.04f
+                        TrackId.RIDGE_SWITCHBACK -> 0.86f + i * 0.045f
+                        TrackId.SANDBOX_OVAL -> 0.90f
+                    }
+                    val ai = CarPhysicsState(
+                        id = i + 1,
+                        name = CarPalettes.aiNames[i],
+                        bodyColorArgb = body,
+                        accentColorArgb = accent,
+                        isLocalPlayer = false,
+                        isAi = true,
+                        isRemote = false,
+                        tuning = VehicleTuning.forAi(skill)
+                    )
+                    ai.resetOnGrid(activeTrack, i + 1)
+                    activeCars.add(ai)
+                    aiControllers[ai.id] = CarAiController(i, laneOffsets[i])
                 }
-                val ai = CarPhysicsState(
-                    id = i + 1,
-                    name = CarPalettes.aiNames[i],
-                    bodyColorArgb = body,
-                    accentColorArgb = accent,
-                    isLocalPlayer = false,
-                    isAi = true,
-                    isRemote = false,
-                    tuning = VehicleTuning.forAi(skill)
-                )
-                ai.resetOnGrid(activeTrack, i + 1)
-                activeCars.add(ai)
-                aiControllers[ai.id] = CarAiController(i, laneOffsets[i])
             }
 
-            racePhase = RacePhase.COUNTDOWN
+            racePhase = if (trackId.isSandbox) RacePhase.RACING else RacePhase.COUNTDOWN
             _racePhase.value = racePhase
-            countdownRemainingSec = 3.0
+            countdownRemainingSec = if (trackId.isSandbox) 0.0 else 3.0
             totalRaceElapsedSec = 0.0
             simAccumulatorSec = 0.0
             hudAccumSec = 0f
@@ -250,6 +311,8 @@ class GameEngine(context: Context) {
         }
         inputManager.clearTouchControls()
         _screen.value = ScreenRoute.RACING
+        inputManager.setInRaceActive(true)
+        updateSensorLifecycle()
         publishHudSnapshot()
         publishRenderSnapshot()
     }
@@ -312,6 +375,8 @@ class GameEngine(context: Context) {
         lanManager.attachRaceStateSupplier { buildLocalLanStatePackets() }
         inputManager.clearTouchControls()
         _screen.value = ScreenRoute.RACING
+        inputManager.setInRaceActive(true)
+        updateSensorLifecycle()
         publishHudSnapshot()
         publishRenderSnapshot()
     }
@@ -399,6 +464,8 @@ class GameEngine(context: Context) {
         isLanHost = false
         setupMenuPreviewCars()
         _screen.value = ScreenRoute.MAIN_MENU
+        inputManager.setInRaceActive(false)
+        updateSensorLifecycle()
         publishHudSnapshot()
     }
 
@@ -426,10 +493,52 @@ class GameEngine(context: Context) {
         }
     }
 
-    fun updateControlSettings(steeringSensitivity: Float, gamepadDeadzone: Float) {
-        inputManager.updateControlTuning(steeringSensitivity, gamepadDeadzone)
+    fun updateControlSettings(settings: ControlSettings) {
+        _profile.update {
+            it.copy(
+                controls = settings,
+                steeringSensitivity = settings.steeringSensitivity,
+                gamepadDeadzone = settings.gamepadDeadzone
+            )
+        }
+        inputManager.applyControlSettings(settings)
+        sensorController.updateTuning(settings.steeringSensitivity, settings.sensorInvert)
+        updateSensorLifecycle()
         scope.launch {
-            repository.updateControlSettings(steeringSensitivity, gamepadDeadzone)
+            repository.updateControlSettings(settings)
+        }
+    }
+
+    fun updateGraphicsSettings(settings: GraphicsSettings) {
+        _profile.update { it.copy(graphics = settings) }
+        publishRenderSnapshot()
+        scope.launch {
+            repository.updateGraphicsSettings(settings)
+        }
+    }
+
+    fun unlockDevMode(code: String): Boolean {
+        val ok = DevModeVerifier.verifyCode(code)
+        if (ok) {
+            _profile.update { it.copy(devModeUnlocked = true) }
+            scope.launch {
+                repository.setDevModeUnlocked(true)
+            }
+        }
+        return ok
+    }
+
+    fun lockDevMode() {
+        _profile.update { it.copy(devModeUnlocked = false, showTelemetryOverlay = false) }
+        scope.launch {
+            repository.setDevModeUnlocked(false)
+        }
+    }
+
+    fun setShowTelemetryOverlay(show: Boolean) {
+        _profile.update { it.copy(showTelemetryOverlay = show) }
+        scope.launch {
+            repository.setShowTelemetryOverlay(show)
         }
     }
 
@@ -485,6 +594,12 @@ class GameEngine(context: Context) {
                 hudAccumSec = 0f
                 publishHudSnapshot()
             }
+        } else if (_screen.value == ScreenRoute.SETTINGS && _profile.value.devModeUnlocked) {
+            menuTelemetryAccumSec += frameDt
+            if (menuTelemetryAccumSec >= 0.35f) {
+                menuTelemetryAccumSec = 0f
+                _telemetry.value = buildTelemetrySnapshotLockedSafe()
+            }
         }
 
         return buildInterpolatedRenderSnapshot(alpha)
@@ -500,6 +615,7 @@ class GameEngine(context: Context) {
         if (_screen.value != ScreenRoute.RACING) return
 
         val playerInput = inputManager.pollControlInput()
+        lastPolledInput = playerInput
         var finishToRecord: Triple<TrackId, Int, Pair<Long?, Int>>? = null
 
         synchronized(simLock) {
@@ -550,7 +666,7 @@ class GameEngine(context: Context) {
 
             VehiclePhysics.resolveCarCollisions(activeCars)
 
-            if (localCar != null && localCar.finished && !resultRecorded) {
+            if (!activeTrack.trackId.isSandbox && localCar != null && localCar.finished && !resultRecorded) {
                 resultRecorded = true
                 racePhase = RacePhase.FINISHED
                 _racePhase.value = racePhase
@@ -632,12 +748,61 @@ class GameEngine(context: Context) {
             mode = mode,
             trackId = activeTrack.trackId,
             biome = activeBiome,
+            graphics = p.graphics,
             cars = carsCopy,
             focusCarId = localCarId,
             garageYawDeg = _garageYawDeg.value,
             garageBodyColorArgb = p.bodyColorArgb,
             garageAccentColorArgb = p.accentColorArgb,
             menuTimeSec = menuTimeSec
+        )
+    }
+
+    private fun buildTelemetrySnapshotLockedSafe(): TelemetrySnapshot {
+        return synchronized(simLock) {
+            buildTelemetrySnapshotLocked()
+        }
+    }
+
+    private fun buildTelemetrySnapshotLocked(): TelemetrySnapshot {
+        val local = activeCars.firstOrNull { it.isLocalPlayer }
+        val r = lastRendererSample
+        val input = lastPolledInput
+        val cur = if (local != null) activeTrack.sampleAt(local.sampleIndex).curvature else 0f
+        val fogRange = if (r != null) {
+            if (_profile.value.graphics.fogEnabled) "${r.fogStartM.toInt()}-${r.fogEndM.toInt()}m" else "Off"
+        } else {
+            "N/A"
+        }
+        return TelemetrySnapshot(
+            fps = r?.fps ?: 0,
+            frameTimeMs = r?.frameTimeMs ?: 0f,
+            glRenderer = r?.glRenderer ?: "Initializing",
+            maxMsaaSamples = r?.maxMsaaSamples ?: 0,
+            activeMsaaSamples = r?.activeMsaaSamples ?: 0,
+            renderWidthPx = r?.renderWidthPx ?: 0,
+            renderHeightPx = r?.renderHeightPx ?: 0,
+            farClipM = r?.farClipM ?: 0f,
+            fogRangeText = fogRange,
+            shaderTier = r?.shaderTier ?: _profile.value.graphics.shaderTier,
+            horizonRingDrawn = r?.horizonRingDrawn ?: true,
+            carX = local?.x ?: 0f,
+            carY = local?.y ?: 0f,
+            carZ = local?.z ?: 0f,
+            headingDeg = Math.toDegrees((local?.headingYaw ?: 0f).toDouble()).toFloat(),
+            speedMps = local?.speedMps() ?: 0f,
+            pitchDeg = Math.toDegrees((local?.pitch ?: 0f).toDouble()).toFloat(),
+            rollDeg = Math.toDegrees((local?.roll ?: 0f).toDouble()).toFloat(),
+            sampleIndex = local?.sampleIndex ?: 0,
+            curvature = cur,
+            drifting = local?.drifting ?: false,
+            braking = local?.braking ?: false,
+            inputSource = inputManager.effectiveControlScheme().label,
+            rawSteer = input.steer,
+            rawThrottle = input.throttle,
+            rawBrake = input.brake,
+            sensorTiltDeg = inputManager.currentSensorTiltDeg(),
+            activeBiome = activeBiome.displayName
         )
     }
 
@@ -675,9 +840,19 @@ class GameEngine(context: Context) {
             } else {
                 emptyList()
             }
+            val p = _profile.value
+            val tel = if (p.devModeUnlocked && p.showTelemetryOverlay) {
+                buildTelemetrySnapshotLocked()
+            } else {
+                TelemetrySnapshot()
+            }
+            if (p.devModeUnlocked && p.showTelemetryOverlay) {
+                _telemetry.value = tel
+            }
             RaceHudSnapshot(
                 phase = racePhase,
                 trackId = activeTrack.trackId,
+                isSandbox = activeTrack.trackId.isSandbox,
                 isLanRace = isLanRace,
                 countdownValue = countdownDisplay,
                 speedKmh = ((local?.speedMps() ?: 0f) * 3.6f).toInt(),
@@ -692,16 +867,22 @@ class GameEngine(context: Context) {
                 wrongWay = local?.wrongWay ?: false,
                 drifting = local?.drifting ?: false,
                 inputMode = inputManager.inputMode.value,
+                controlScheme = inputManager.effectiveControlScheme(),
+                touchLayout = p.controls.touchLayout,
+                autoAccelerate = inputManager.isAutoAccelActive(),
                 gamepadName = inputManager.gamepadName.value,
                 creditsEarned = creditsEarnedThisRace,
                 minimapCars = minimapDots,
-                results = results
+                results = results,
+                showTelemetryOverlay = p.devModeUnlocked && p.showTelemetryOverlay,
+                telemetry = tel
             )
         }
         _hud.value = snap
     }
 
     fun release() {
+        sensorController.stop()
         lanManager.release()
         scope.cancel()
     }

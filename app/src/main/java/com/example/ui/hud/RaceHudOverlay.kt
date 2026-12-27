@@ -3,6 +3,7 @@ package com.example.ui.hud
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,9 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.input.InputManager
-import com.example.game.model.InputMode
+import com.example.game.model.ControlScheme
 import com.example.game.model.RaceHudSnapshot
 import com.example.game.model.RacePhase
+import com.example.game.model.TelemetrySnapshot
+import com.example.game.model.TouchLayout
 import com.example.game.model.formatRaceTimeMs
 import com.example.game.track.TrackGenerator
 import com.example.ui.components.TarmacPanel
@@ -72,11 +75,13 @@ import kotlin.math.sin
 fun RaceHudOverlay(
     hud: RaceHudSnapshot,
     inputManager: InputManager,
-    onPauseClick: () -> Unit
+    onPauseClick: () -> Unit,
+    onRecenterSensor: () -> Unit = {}
 ) {
     val trackDef = remember(hud.trackId) { TrackGenerator.getTrack(hud.trackId) }
     val slant = rememberSlantShape(8.dp)
     val chamferSmall = rememberChamferShape(8.dp)
+    val controlsVisible = hud.phase == RacePhase.RACING || hud.phase == RacePhase.COUNTDOWN
 
     Box(
         modifier = Modifier
@@ -84,95 +89,164 @@ fun RaceHudOverlay(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        // Top-left: Broadcast Position Badge + Lap/Timer Stack
-        Row(
+        // Driving touch / sensor overlay layer placed behind top chrome and speedometer
+        if (controlsVisible) {
+            when (hud.controlScheme) {
+                ControlScheme.TOUCH -> {
+                    if (hud.touchLayout == TouchLayout.SPLIT) {
+                        SplitTouchControlsOverlay(
+                            autoAccelerate = hud.autoAccelerate,
+                            inputManager = inputManager
+                        )
+                    } else {
+                        LegacyTouchControlsOverlay(inputManager = inputManager)
+                    }
+                }
+                ControlScheme.SENSOR -> {
+                    SensorControlsOverlay(
+                        autoAccelerate = hud.autoAccelerate,
+                        inputManager = inputManager,
+                        onRecenterSensor = onRecenterSensor
+                    )
+                }
+                ControlScheme.GAMEPAD -> Unit
+            }
+        }
+
+        // Top-left: Broadcast Position / Sandbox Badge + Lap/Timer Stack
+        Column(
             modifier = Modifier.align(Alignment.TopStart),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.Top
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .clip(slant)
-                    .background(GlassDarkStrong)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(54.dp)
-                        .background(if (hud.position == 1) AmberGold else FlameOrange)
-                )
+                if (hud.isSandbox) {
+                    Row(
+                        modifier = Modifier
+                            .clip(slant)
+                            .background(GlassDarkStrong)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(54.dp)
+                                .background(AmberGold)
+                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            Text("TESTBED", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            Text(
+                                text = "SANDBOX",
+                                style = MaterialTheme.typography.titleMedium.copy(fontStyle = FontStyle.Italic),
+                                color = AmberGold
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(slant)
+                            .background(GlassDarkStrong)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(54.dp)
+                                .background(if (hud.position == 1) AmberGold else FlameOrange)
+                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            Text("POS", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = "P${hud.position}",
+                                    style = MaterialTheme.typography.headlineLarge.copy(
+                                        fontSize = 26.sp,
+                                        lineHeight = 26.sp,
+                                        fontStyle = FontStyle.Italic
+                                    ),
+                                    color = if (hud.position == 1) AmberGold else AsphaltWhite
+                                )
+                                Text(
+                                    text = "/${hud.totalCars}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SlateMuted,
+                                    modifier = Modifier.padding(start = 2.dp, bottom = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalAlignment = Alignment.Start
+                    modifier = Modifier
+                        .clip(slant)
+                        .background(GlassDark)
+                        .border(1.dp, TarmacBorder, slant)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    Text("POS", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
-                    Row(verticalAlignment = Alignment.Bottom) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "P${hud.position}",
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontSize = 26.sp,
-                                lineHeight = 26.sp,
-                                fontStyle = FontStyle.Italic
-                            ),
-                            color = if (hud.position == 1) AmberGold else AsphaltWhite
+                            text = if (hud.isSandbox) "LAP ${hud.lap} (FREE)" else "LAP ${hud.lap}/${hud.totalLaps}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AsphaltWhite
                         )
                         Text(
-                            text = "/${hud.totalCars}",
+                            text = formatRaceTimeMs(hud.currentLapMs),
                             style = MaterialTheme.typography.labelMedium,
-                            color = SlateMuted,
-                            modifier = Modifier.padding(start = 2.dp, bottom = 3.dp)
+                            color = AsphaltWhite
                         )
+                    }
+                    Text(
+                        text = "BEST ${formatRaceTimeMs(hud.bestLapMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberGold
+                    )
+                }
+
+                if (hud.controlScheme == ControlScheme.GAMEPAD) {
+                    Row(
+                        modifier = Modifier
+                            .clip(slant)
+                            .background(RacingGreen.copy(alpha = 0.18f))
+                            .border(1.dp, RacingGreen, slant)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.ic_gamepad),
+                            contentDescription = "Gamepad active",
+                            tint = RacingGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("PAD", style = MaterialTheme.typography.labelSmall, color = RacingGreen)
+                    }
+                } else if (hud.controlScheme == ControlScheme.SENSOR) {
+                    Box(
+                        modifier = Modifier
+                            .clip(slant)
+                            .background(FlameOrange.copy(alpha = 0.22f))
+                            .border(1.dp, FlameOrange, slant)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("GYRO", style = MaterialTheme.typography.labelSmall, color = FlameOrange)
                     }
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .clip(slant)
-                    .background(GlassDark)
-                    .border(1.dp, TarmacBorder, slant)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "LAP ${hud.lap}/${hud.totalLaps}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = AsphaltWhite
-                    )
-                    Text(
-                        text = formatRaceTimeMs(hud.currentLapMs),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AsphaltWhite
-                    )
-                }
-                Text(
-                    text = "BEST ${formatRaceTimeMs(hud.bestLapMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AmberGold
-                )
-            }
-
-            if (hud.inputMode == InputMode.GAMEPAD) {
-                Row(
-                    modifier = Modifier
-                        .clip(slant)
-                        .background(RacingGreen.copy(alpha = 0.18f))
-                        .border(1.dp, RacingGreen, slant)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = ImageVector.vectorResource(R.drawable.ic_gamepad),
-                        contentDescription = "Gamepad active",
-                        tint = RacingGreen,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text("PAD", style = MaterialTheme.typography.labelSmall, color = RacingGreen)
-                }
+            // Dev Mode toggleable live telemetry HUD overlay
+            if (hud.showTelemetryOverlay) {
+                TelemetryHudBox(telemetry = hud.telemetry)
             }
         }
 
@@ -247,15 +321,15 @@ fun RaceHudOverlay(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .width(196.dp)
-                .height(110.dp),
+                .width(184.dp)
+                .height(104.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val totalSegments = 18
                 val cx = size.width * 0.5f
                 val cy = size.height - 10.dp.toPx()
-                val radius = 78.dp.toPx()
+                val radius = 74.dp.toPx()
                 val segLen = 11.dp.toPx()
                 val segWidth = 6.dp.toPx()
 
@@ -302,8 +376,8 @@ fun RaceHudOverlay(
                 Text(
                     text = hud.speedKmh.toString().padStart(3, '0'),
                     style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = 38.sp,
-                        lineHeight = 36.sp,
+                        fontSize = 36.sp,
+                        lineHeight = 34.sp,
                         fontStyle = FontStyle.Italic
                     ),
                     color = if (hud.drifting) FlameOrange else AsphaltWhite
@@ -315,62 +389,351 @@ fun RaceHudOverlay(
                 )
             }
         }
+    }
+}
 
-        // Touch controls fallback with tactile press glow & scale feedback
-        if (hud.inputMode == InputMode.TOUCH && (hud.phase == RacePhase.RACING || hud.phase == RacePhase.COUNTDOWN)) {
-            Row(
-                modifier = Modifier.align(Alignment.BottomStart),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TouchHoldButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = "Steer Left",
-                    testTag = "touch_steer_left",
-                    onPressChanged = { pressed -> inputManager.setTouchControls(steerLeft = pressed) }
+@Composable
+private fun LegacyTouchControlsOverlay(inputManager: InputManager) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.align(Alignment.BottomStart),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TouchHoldButton(
+                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = "Steer Left",
+                testTag = "touch_steer_left",
+                onPressChanged = { pressed -> inputManager.setTouchControls(steerLeft = pressed) }
+            )
+            TouchHoldButton(
+                icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Steer Right",
+                testTag = "touch_steer_right",
+                onPressChanged = { pressed -> inputManager.setTouchControls(steerRight = pressed) }
+            )
+        }
+
+        Row(
+            modifier = Modifier.align(Alignment.BottomEnd),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TouchPedalButton(
+                    label = "DRIFT",
+                    accentColor = AmberGold,
+                    widthDp = 72,
+                    heightDp = 48,
+                    slotCount = 0,
+                    testTag = "touch_drift",
+                    onPressChanged = { pressed -> inputManager.setTouchControls(handbrake = pressed) }
                 )
-                TouchHoldButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Steer Right",
-                    testTag = "touch_steer_right",
-                    onPressChanged = { pressed -> inputManager.setTouchControls(steerRight = pressed) }
+                TouchPedalButton(
+                    label = "BRK",
+                    accentColor = DangerRed,
+                    widthDp = 72,
+                    heightDp = 62,
+                    slotCount = 2,
+                    testTag = "touch_brake",
+                    onPressChanged = { pressed -> inputManager.setTouchControls(brake = pressed) }
                 )
             }
+            TouchPedalButton(
+                label = "GAS",
+                accentColor = RacingGreen,
+                widthDp = 78,
+                heightDp = 118,
+                slotCount = 4,
+                testTag = "touch_gas",
+                onPressChanged = { pressed -> inputManager.setTouchControls(throttle = pressed) }
+            )
+        }
+    }
+}
 
-            Row(
-                modifier = Modifier.align(Alignment.BottomEnd),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Bottom
+@Composable
+private fun SplitTouchControlsOverlay(
+    autoAccelerate: Boolean,
+    inputManager: InputManager
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Left side: large steer-left zone + bottom BRK / DRIFT / optional GAS
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .width(196.dp)
+                .height(210.dp)
+        ) {
+            SteerZonePad(
+                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                label = "STEER L",
+                contentDescription = "Steer Left Zone",
+                testTag = "split_steer_left",
+                modifier = Modifier.fillMaxSize(),
+                onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = true, steer = pressed) }
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TouchPedalButton(
+                        label = "BRK",
+                        accentColor = DangerRed,
+                        widthDp = 66,
+                        heightDp = 48,
+                        slotCount = 0,
+                        testTag = "split_left_brake",
+                        onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = true, brake = pressed) }
+                    )
                     TouchPedalButton(
                         label = "DRIFT",
                         accentColor = AmberGold,
-                        widthDp = 72,
+                        widthDp = 66,
                         heightDp = 48,
                         slotCount = 0,
-                        testTag = "touch_drift",
-                        onPressChanged = { pressed -> inputManager.setTouchControls(handbrake = pressed) }
+                        testTag = "split_left_drift",
+                        onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = true, drift = pressed) }
+                    )
+                }
+                if (!autoAccelerate) {
+                    TouchPedalButton(
+                        label = "GAS",
+                        accentColor = RacingGreen,
+                        widthDp = 138,
+                        heightDp = 48,
+                        slotCount = 0,
+                        testTag = "split_left_gas",
+                        onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = true, gas = pressed) }
+                    )
+                }
+            }
+        }
+
+        // Right side: large steer-right zone + bottom BRK / DRIFT / optional GAS
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .width(196.dp)
+                .height(210.dp)
+        ) {
+            SteerZonePad(
+                icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                label = "STEER R",
+                contentDescription = "Steer Right Zone",
+                testTag = "split_steer_right",
+                modifier = Modifier.fillMaxSize(),
+                onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = false, steer = pressed) }
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TouchPedalButton(
+                        label = "DRIFT",
+                        accentColor = AmberGold,
+                        widthDp = 66,
+                        heightDp = 48,
+                        slotCount = 0,
+                        testTag = "split_right_drift",
+                        onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = false, drift = pressed) }
                     )
                     TouchPedalButton(
                         label = "BRK",
                         accentColor = DangerRed,
-                        widthDp = 72,
-                        heightDp = 62,
-                        slotCount = 2,
-                        testTag = "touch_brake",
-                        onPressChanged = { pressed -> inputManager.setTouchControls(brake = pressed) }
+                        widthDp = 66,
+                        heightDp = 48,
+                        slotCount = 0,
+                        testTag = "split_right_brake",
+                        onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = false, brake = pressed) }
                     )
                 }
+                if (!autoAccelerate) {
+                    TouchPedalButton(
+                        label = "GAS",
+                        accentColor = RacingGreen,
+                        widthDp = 138,
+                        heightDp = 48,
+                        slotCount = 0,
+                        testTag = "split_right_gas",
+                        onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = false, gas = pressed) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SensorControlsOverlay(
+    autoAccelerate: Boolean,
+    inputManager: InputManager,
+    onRecenterSensor: () -> Unit
+) {
+    val shape = rememberChamferShape(8.dp)
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Left cluster: brake pedal + quick gyro recenter button
+        Column(
+            modifier = Modifier.align(Alignment.BottomStart),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(86.dp)
+                    .height(48.dp)
+                    .clip(shape)
+                    .background(GlassDark.copy(alpha = 0.68f))
+                    .border(1.5.dp, AsphaltWhite.copy(alpha = 0.4f), shape)
+                    .testTag("sensor_recenter_button")
+                    .clickable(onClick = onRecenterSensor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("CENTER", style = MaterialTheme.typography.labelSmall, color = AsphaltWhite)
+            }
+            TouchPedalButton(
+                label = "BRK",
+                accentColor = DangerRed,
+                widthDp = 86,
+                heightDp = 76,
+                slotCount = 2,
+                testTag = "sensor_brake",
+                onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = true, brake = pressed) }
+            )
+        }
+
+        // Right cluster: Drift + optional Gas when auto-accel is OFF
+        Row(
+            modifier = Modifier.align(Alignment.BottomEnd),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            TouchPedalButton(
+                label = "DRIFT",
+                accentColor = AmberGold,
+                widthDp = 76,
+                heightDp = 64,
+                slotCount = 0,
+                testTag = "sensor_drift",
+                onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = false, drift = pressed) }
+            )
+            if (!autoAccelerate) {
                 TouchPedalButton(
                     label = "GAS",
                     accentColor = RacingGreen,
-                    widthDp = 78,
+                    widthDp = 82,
                     heightDp = 118,
                     slotCount = 4,
-                    testTag = "touch_gas",
-                    onPressChanged = { pressed -> inputManager.setTouchControls(throttle = pressed) }
+                    testTag = "sensor_gas",
+                    onPressChanged = { pressed -> inputManager.setSplitTouchSide(isLeftSide = false, gas = pressed) }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryHudBox(telemetry: TelemetrySnapshot) {
+    val shape = rememberChamferShape(6.dp)
+    Column(
+        modifier = Modifier
+            .clip(shape)
+            .background(GlassDarkStrong.copy(alpha = 0.84f))
+            .border(1.dp, AmberGold.copy(alpha = 0.5f), shape)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Text(
+            text = "FPS ${telemetry.fps} (${String.format("%.1f", telemetry.frameTimeMs)}ms)  ${telemetry.renderWidthPx}x${telemetry.renderHeightPx}  MSAA ${telemetry.activeMsaaSamples}x",
+            style = MaterialTheme.typography.labelSmall,
+            color = RacingGreen
+        )
+        Text(
+            text = "FAR ${telemetry.farClipM.toInt()}m  FOG ${telemetry.fogRangeText}  ${telemetry.shaderTier.label}  RING ${if (telemetry.horizonRingDrawn) "ON" else "CULLED"}",
+            style = MaterialTheme.typography.labelSmall,
+            color = AmberGold
+        )
+        Text(
+            text = String.format(
+                "XYZ %.1f %.1f %.1f  YAW %.0f  SPD %.1fm/s  S%d",
+                telemetry.carX, telemetry.carY, telemetry.carZ,
+                telemetry.headingDeg, telemetry.speedMps, telemetry.sampleIndex
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = AsphaltWhite
+        )
+        Text(
+            text = String.format(
+                "%s  STR %.2f  THR %.2f  BRK %.2f  TILT %.1f  CURV %.3f",
+                telemetry.inputSource.uppercase(),
+                telemetry.rawSteer, telemetry.rawThrottle, telemetry.rawBrake,
+                telemetry.sensorTiltDeg, telemetry.curvature
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMuted
+        )
+    }
+}
+
+@Composable
+private fun SteerZonePad(
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onPressChanged: (Boolean) -> Unit
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val shape = rememberChamferShape(12.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (pressed) FlameOrange.copy(alpha = 0.28f) else GlassDark.copy(alpha = 0.30f))
+            .border(
+                width = if (pressed) 2.dp else 1.dp,
+                color = if (pressed) FlameOrange else AsphaltWhite.copy(alpha = 0.22f),
+                shape = shape
+            )
+            .testTag(testTag)
+            .pointerInput(testTag) {
+                detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        onPressChanged(true)
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            pressed = false
+                            onPressChanged(false)
+                        }
+                    }
+                )
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (pressed) AsphaltWhite else AsphaltWhite.copy(alpha = 0.72f),
+                modifier = Modifier.size(26.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (pressed) AsphaltWhite else AsphaltWhite.copy(alpha = 0.65f)
+            )
         }
     }
 }

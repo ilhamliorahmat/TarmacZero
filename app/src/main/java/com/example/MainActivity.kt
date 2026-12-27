@@ -115,12 +115,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         glSurfaceView?.onResume()
-        gameEngine.inputManager.hasConnectedGamepad()
+        gameEngine.onAppResume()
     }
 
     override fun onPause() {
         super.onPause()
         glSurfaceView?.onPause()
+        gameEngine.onAppPause()
         cursorController.cancelActiveGestures()
         gameEngine.inputManager.clearCursorInputs()
         gameEngine.inputManager.clearTouchControls()
@@ -179,6 +180,7 @@ private fun TarmacZeroApp(
     val racePhase by gameEngine.racePhaseState.collectAsStateWithLifecycle()
     val profile by gameEngine.profile.collectAsStateWithLifecycle()
     val lanState by gameEngine.lanState.collectAsStateWithLifecycle()
+    val telemetry by gameEngine.telemetry.collectAsStateWithLifecycle()
     val inputMode by gameEngine.inputManager.inputMode.collectAsStateWithLifecycle()
     val gamepadName by gameEngine.inputManager.gamepadName.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
@@ -230,7 +232,12 @@ private fun TarmacZeroApp(
                     GLSurfaceView(ctx).apply {
                         setEGLContextClientVersion(3)
                         preserveEGLContextOnPause = true
-                        setRenderer(GlRaceRenderer { dt -> gameEngine.advanceFrame(dt) })
+                        setRenderer(
+                            GlRaceRenderer(
+                                onAdvanceFrame = { dt -> gameEngine.advanceFrame(dt) },
+                                onTelemetrySample = { sample -> gameEngine.onRendererTelemetry(sample) }
+                            )
+                        )
                         renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                         onGlViewCreated(this)
                     }
@@ -296,17 +303,25 @@ private fun TarmacZeroApp(
                     profile = profile,
                     inputMode = inputMode,
                     gamepadName = gamepadName,
+                    hasGyroscope = gameEngine.hasGyroscope,
+                    telemetry = telemetry,
                     onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
                     onUpdateDriverName = { gameEngine.updateDriverName(it) },
-                    onUpdateControlSettings = { sens, dz -> gameEngine.updateControlSettings(sens, dz) },
+                    onUpdateGraphicsSettings = { gameEngine.updateGraphicsSettings(it) },
+                    onUpdateControlSettings = { gameEngine.updateControlSettings(it) },
                     onRescanGamepad = { gameEngine.rescanGamepad() },
+                    onRecalibrateSensor = { gameEngine.recalibrateSensorCenter() },
+                    onSetShowTelemetryOverlay = { gameEngine.setShowTelemetryOverlay(it) },
+                    onStartSandbox = { biome -> gameEngine.startSandboxTest(biome) },
+                    onLockDevMode = { gameEngine.lockDevMode() },
                     onResetCareerProgress = { gameEngine.resetCareerProgress() }
                 )
             }
             ScreenRoute.ABOUT -> {
                 AboutScreen(
                     profile = profile,
-                    onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) }
+                    onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
+                    onUnlockDevMode = { code -> gameEngine.unlockDevMode(code) }
                 )
             }
             ScreenRoute.LAN_LOBBY -> {
@@ -356,7 +371,8 @@ private fun RaceScreenOverlay(gameEngine: GameEngine) {
     RaceHudOverlay(
         hud = hud,
         inputManager = gameEngine.inputManager,
-        onPauseClick = { gameEngine.togglePause() }
+        onPauseClick = { gameEngine.togglePause() },
+        onRecenterSensor = { gameEngine.recalibrateSensorCenter() }
     )
     if (hud.phase == RacePhase.PAUSED) {
         PauseMenuOverlay(

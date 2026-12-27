@@ -122,7 +122,7 @@ fun CareerScreen(
                     .weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                TrackId.entries.forEach { trackId ->
+                TrackId.careerTracks.forEach { trackId ->
                     val trackDef = remember(trackId) { TrackGenerator.getTrack(trackId) }
                     val elevations = remember(trackId) {
                         trackDef.samples.filterIndexed { idx, _ -> idx % 3 == 0 }.map { it.position.y }
