@@ -1,6 +1,10 @@
 package com.example
 
+import com.example.game.input.CursorMath
+import com.example.game.model.InputMode
 import com.example.game.model.LobbyPlayer
+import com.example.game.model.RacePhase
+import com.example.game.model.ScreenRoute
 import com.example.game.model.TrackId
 import com.example.game.model.UpgradeLevels
 import com.example.game.net.LanPacket
@@ -189,5 +193,47 @@ class TarmacZeroCoreTest {
         val minY = minOf(s0.position.y, s1.position.y) - 0.01f
         val maxY = maxOf(s0.position.y, s1.position.y) + 0.01f
         assertTrue("Interpolated height $h outside [$minY, $maxY]", h in minY..maxY)
+    }
+
+    @Test
+    fun cursorMode_gatingMatchesScreenAndPhase() {
+        assertFalse(CursorMath.shouldShowCursor(ScreenRoute.MAIN_MENU, RacePhase.IDLE, InputMode.TOUCH))
+        assertTrue(CursorMath.shouldShowCursor(ScreenRoute.MAIN_MENU, RacePhase.IDLE, InputMode.GAMEPAD))
+        assertTrue(CursorMath.shouldShowCursor(ScreenRoute.CAREER, RacePhase.IDLE, InputMode.GAMEPAD))
+        assertTrue(CursorMath.shouldShowCursor(ScreenRoute.GARAGE, RacePhase.IDLE, InputMode.GAMEPAD))
+        assertTrue(CursorMath.shouldShowCursor(ScreenRoute.LAN_LOBBY, RacePhase.IDLE, InputMode.GAMEPAD))
+
+        assertFalse(CursorMath.shouldShowCursor(ScreenRoute.RACING, RacePhase.COUNTDOWN, InputMode.GAMEPAD))
+        assertFalse(CursorMath.shouldShowCursor(ScreenRoute.RACING, RacePhase.RACING, InputMode.GAMEPAD))
+        assertTrue(CursorMath.shouldShowCursor(ScreenRoute.RACING, RacePhase.PAUSED, InputMode.GAMEPAD))
+        assertTrue(CursorMath.shouldShowCursor(ScreenRoute.RACING, RacePhase.FINISHED, InputMode.GAMEPAD))
+    }
+
+    @Test
+    fun cursorVelocity_clampsDiagonalAndScalesSmoothly() {
+        val (zx, zy) = com.example.game.input.CursorMath.computeVelocityPxPerSec(0f, 0f, 1000f)
+        assertEquals(0f, zx, 0.001f)
+        assertEquals(0f, zy, 0.001f)
+
+        val (hx, hy) = com.example.game.input.CursorMath.computeVelocityPxPerSec(0.5f, 0f, 1000f)
+        val (fx, _) = com.example.game.input.CursorMath.computeVelocityPxPerSec(1f, 0f, 1000f)
+        assertTrue("Half stick ($hx) should be slower than half linear speed", hx in 200f..499f)
+        assertEquals(1000f, fx, 0.1f)
+        assertEquals(0f, hy, 0.001f)
+
+        val (dx, dy) = com.example.game.input.CursorMath.computeVelocityPxPerSec(1f, 1f, 1000f)
+        val diagMag = kotlin.math.sqrt(dx * dx + dy * dy)
+        assertEquals(1000f, diagMag, 1f)
+    }
+
+    @Test
+    fun cursorClamp_staysInsideViewportBounds() {
+        val (cx1, cy1) = com.example.game.input.CursorMath.clampToBounds(-50f, 9999f, 1920f, 1080f, 6f)
+        assertEquals(6f, cx1, 0.001f)
+        assertEquals(1074f, cy1, 0.001f)
+
+        val (cx2, cy2) = com.example.game.input.CursorMath.clampToBounds(500f, 400f, 1920f, 1080f, 6f)
+        assertEquals(500f, cx2, 0.001f)
+        assertEquals(400f, cy2, 0.001f)
     }
 }

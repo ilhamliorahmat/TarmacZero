@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -19,16 +20,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.game.engine.GameEngine
+import com.example.game.input.CursorMath
+import com.example.game.input.GamepadCursorController
 import com.example.game.model.RacePhase
 import com.example.game.model.ScreenRoute
 import com.example.game.render.GlRaceRenderer
+import com.example.ui.components.GamepadCursorOverlay
 import com.example.ui.garage.GarageScreen
 import com.example.ui.hud.PauseMenuOverlay
 import com.example.ui.hud.PodiumScreenOverlay
@@ -44,8 +52,10 @@ import com.example.ui.theme.TarmacZeroTheme
 class MainActivity : ComponentActivity() {
 
     private lateinit var gameEngine: GameEngine
+    private lateinit var cursorController: GamepadCursorController
     private var glSurfaceView: GLSurfaceView? = null
     private var supportsGles3 = false
+    private var isDispatchingSyntheticTouch = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,11 +66,31 @@ class MainActivity : ComponentActivity() {
         supportsGles3 = (activityManager?.deviceConfigurationInfo?.reqGlEsVersion ?: 0) >= 0x30000
 
         gameEngine = GameEngine(applicationContext)
+        cursorController = GamepadCursorController { ev ->
+            isDispatchingSyntheticTouch = true
+            try {
+                super.dispatchTouchEvent(ev)
+            } finally {
+                isDispatchingSyntheticTouch = false
+            }
+        }
+        gameEngine.inputManager.setOnBackAction {
+            val screen = gameEngine.screen.value
+            val phase = gameEngine.racePhaseState.value
+            val canGoBack = screen != ScreenRoute.MAIN_MENU &&
+                (screen != ScreenRoute.RACING || phase == RacePhase.PAUSED || phase == RacePhase.FINISHED)
+            if (canGoBack) {
+                runOnUiThread {
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        }
 
         setContent {
             TarmacZeroTheme {
                 TarmacZeroApp(
                     gameEngine = gameEngine,
+                    cursorController = cursorController,
                     supportsGles3 = supportsGles3,
                     onGlViewCreated = { glSurfaceView = it }
                 )
@@ -77,12 +107,27 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         glSurfaceView?.onPause()
+        cursorController.cancelActiveGestures()
+        gameEngine.inputManager.clearCursorInputs()
         gameEngine.inputManager.clearTouchControls()
     }
 
     override fun onDestroy() {
+        cursorController.cancelActiveGestures()
+        gameEngine.inputManager.setOnBackAction(null)
         gameEngine.release()
         super.onDestroy()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!isDispatchingSyntheticTouch &&
+            ev.actionMasked == MotionEvent.ACTION_DOWN &&
+            (ev.source and InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN
+        ) {
+            cursorController.cancelActiveGestures()
+            gameEngine.inputManager.onRealTouchEvent()
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
@@ -110,14 +155,34 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun TarmacZeroApp(
     gameEngine: GameEngine,
+    cursorController: GamepadCursorController,
     supportsGles3: Boolean,
     onGlViewCreated: (GLSurfaceView) -> Unit
 ) {
     val screen by gameEngine.screen.collectAsStateWithLifecycle()
+    val racePhase by gameEngine.racePhaseState.collectAsStateWithLifecycle()
     val profile by gameEngine.profile.collectAsStateWithLifecycle()
     val lanState by gameEngine.lanState.collectAsStateWithLifecycle()
     val inputMode by gameEngine.inputManager.inputMode.collectAsStateWithLifecycle()
     val gamepadName by gameEngine.inputManager.gamepadName.collectAsStateWithLifecycle()
+    val density = LocalDensity.current.density
+
+    val cursorAllowed = CursorMath.shouldShowCursor(screen, racePhase, inputMode)
+
+    LaunchedEffect(cursorAllowed) {
+        gameEngine.inputManager.setCursorModeActive(cursorAllowed)
+        if (!cursorAllowed) {
+            cursorController.step(0f, gameEngine.inputManager.pollCursorInput(), cursorAllowed = false)
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = if (lastNanos == 0L) 1f / 60f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+            lastNanos = now
+            cursorController.step(dt, gameEngine.inputManager.pollCursorInput(), cursorAllowed = true)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -129,6 +194,13 @@ private fun TarmacZeroApp(
         modifier = Modifier
             .fillMaxSize()
             .background(TarmacDeep)
+            .onSizeChanged { size ->
+                cursorController.updateViewport(
+                    widthPx = size.width.toFloat(),
+                    heightPx = size.height.toFloat(),
+                    density = density
+                )
+            }
     ) {
         if (supportsGles3) {
             AndroidView(
@@ -216,6 +288,8 @@ private fun TarmacZeroApp(
                 RaceScreenOverlay(gameEngine = gameEngine)
             }
         }
+
+        GamepadCursorOverlay(cursorStateFlow = cursorController.state)
     }
 }
 

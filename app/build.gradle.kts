@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.tarmaczero.rzqkvm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "0.1.0.3 (Beta)"
+    versionCode = 5
+    versionName = "0.1.0.4 (Beta)"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

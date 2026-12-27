@@ -53,6 +53,9 @@ class GameEngine(context: Context) {
     private val _hud = MutableStateFlow(RaceHudSnapshot())
     val hud: StateFlow<RaceHudSnapshot> = _hud.asStateFlow()
 
+    private val _racePhase = MutableStateFlow(RacePhase.IDLE)
+    val racePhaseState: StateFlow<RacePhase> = _racePhase.asStateFlow()
+
     private val _garageYawDeg = MutableStateFlow(30f)
     @Volatile private var garageDragging = false
     @Volatile private var garageAutoYaw = 30f
@@ -155,6 +158,7 @@ class GameEngine(context: Context) {
             }
             localCarId = 0
             racePhase = RacePhase.IDLE
+            _racePhase.value = racePhase
         }
         publishRenderSnapshot()
     }
@@ -226,6 +230,7 @@ class GameEngine(context: Context) {
             }
 
             racePhase = RacePhase.COUNTDOWN
+            _racePhase.value = racePhase
             countdownRemainingSec = 3.0
             totalRaceElapsedSec = 0.0
             simAccumulatorSec = 0.0
@@ -284,6 +289,7 @@ class GameEngine(context: Context) {
             }
 
             racePhase = RacePhase.COUNTDOWN
+            _racePhase.value = racePhase
             countdownRemainingSec = startPacket.countdownMs.toDouble().coerceIn(2000.0, 4000.0) / 1000.0
             totalRaceElapsedSec = 0.0
             simAccumulatorSec = 0.0
@@ -359,6 +365,7 @@ class GameEngine(context: Context) {
                     else -> racePhase
                 }
             }
+            _racePhase.value = racePhase
         }
         inputManager.clearTouchControls()
         publishHudSnapshot()
@@ -478,6 +485,7 @@ class GameEngine(context: Context) {
                 if (countdownRemainingSec <= 0.0) {
                     countdownRemainingSec = 0.0
                     racePhase = RacePhase.RACING
+                    _racePhase.value = racePhase
                 }
             }
 
@@ -519,6 +527,7 @@ class GameEngine(context: Context) {
             if (localCar != null && localCar.finished && !resultRecorded) {
                 resultRecorded = true
                 racePhase = RacePhase.FINISHED
+                _racePhase.value = racePhase
                 val sorted = sortRaceStandings(activeCars.filter { it.remoteConnected })
                 val place = (sorted.indexOfFirst { it.id == localCar.id } + 1).coerceAtLeast(1)
                 creditsEarnedThisRace = activeTrack.trackId.rewardForPlace(place)

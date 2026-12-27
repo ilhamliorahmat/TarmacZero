@@ -10,7 +10,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
-class InputManager(private val onPauseToggle: () -> Unit) {
+data class GamepadCursorInput(
+    val moveX: Float = 0f,
+    val moveY: Float = 0f,
+    val scrollX: Float = 0f,
+    val scrollY: Float = 0f,
+    val clickHeld: Boolean = false
+)
+
+class InputManager(
+    private val onPauseToggle: () -> Unit,
+    private var onBackAction: (() -> Unit)? = null
+) {
 
     private val _inputMode = MutableStateFlow(InputMode.TOUCH)
     val inputMode: StateFlow<InputMode> = _inputMode.asStateFlow()
@@ -18,7 +29,7 @@ class InputManager(private val onPauseToggle: () -> Unit) {
     private val _gamepadName = MutableStateFlow<String?>(null)
     val gamepadName: StateFlow<String?> = _gamepadName.asStateFlow()
 
-    // Touch inputs
+    // Touch inputs (driving buttons)
     @Volatile private var touchSteerLeft = false
     @Volatile private var touchSteerRight = false
     @Volatile private var touchThrottle = false
@@ -27,15 +38,50 @@ class InputManager(private val onPauseToggle: () -> Unit) {
 
     // Gamepad inputs
     @Volatile private var padSteer = 0f
+    @Volatile private var padStickY = 0f
+    @Volatile private var padRightStickX = 0f
+    @Volatile private var padRightStickY = 0f
     @Volatile private var padThrottleAnalog = 0f
     @Volatile private var padBrakeAnalog = 0f
     @Volatile private var padThrottleDigital = false
     @Volatile private var padBrakeDigital = false
     @Volatile private var padDpadLeft = false
     @Volatile private var padDpadRight = false
+    @Volatile private var padDpadUp = false
+    @Volatile private var padDpadDown = false
     @Volatile private var padHandbrake = false
+    @Volatile private var padCursorClick = false
 
+    @Volatile private var cursorModeActive = false
     @Volatile private var lastGamepadEventMs = 0L
+
+    fun setOnBackAction(action: (() -> Unit)?) {
+        onBackAction = action
+    }
+
+    fun setCursorModeActive(active: Boolean) {
+        if (cursorModeActive == active) return
+        cursorModeActive = active
+        // Prevent held buttons from leaking across driving <-> cursor transitions
+        if (active) {
+            padHandbrake = false
+            padThrottleDigital = false
+            padBrakeDigital = false
+        } else {
+            padCursorClick = false
+            padRightStickX = 0f
+            padRightStickY = 0f
+        }
+    }
+
+    fun onRealTouchEvent() {
+        if (_inputMode.value != InputMode.TOUCH) {
+            _inputMode.value = InputMode.TOUCH
+            padCursorClick = false
+            padRightStickX = 0f
+            padRightStickY = 0f
+        }
+    }
 
     fun hasConnectedGamepad(): Boolean {
         val ids = InputDevice.getDeviceIds()
@@ -80,6 +126,15 @@ class InputManager(private val onPauseToggle: () -> Unit) {
         touchHandbrake = false
     }
 
+    fun clearCursorInputs() {
+        padCursorClick = false
+        padStickY = 0f
+        padRightStickX = 0f
+        padRightStickY = 0f
+        padDpadUp = false
+        padDpadDown = false
+    }
+
     fun onGenericMotionEvent(event: MotionEvent): Boolean {
         val src = event.source
         if ((src and InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK &&
@@ -89,9 +144,15 @@ class InputManager(private val onPauseToggle: () -> Unit) {
         }
 
         if (event.action == MotionEvent.ACTION_MOVE) {
-            val rawX = event.getAxisValue(MotionEvent.AXIS_X)
-            val deadzone = event.device?.getMotionRange(MotionEvent.AXIS_X, src)?.flat?.coerceAtLeast(0.12f) ?: 0.14f
-            padSteer = applyDeadzone(rawX, deadzone)
+            val deadzoneX = event.device?.getMotionRange(MotionEvent.AXIS_X, src)?.flat?.coerceAtLeast(0.12f) ?: 0.14f
+            val deadzoneY = event.device?.getMotionRange(MotionEvent.AXIS_Y, src)?.flat?.coerceAtLeast(0.12f) ?: 0.14f
+            val deadzoneRx = event.device?.getMotionRange(MotionEvent.AXIS_Z, src)?.flat?.coerceAtLeast(0.14f) ?: 0.16f
+            val deadzoneRy = event.device?.getMotionRange(MotionEvent.AXIS_RZ, src)?.flat?.coerceAtLeast(0.14f) ?: 0.16f
+
+            padSteer = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzoneX)
+            padStickY = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzoneY)
+            padRightStickX = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzoneRx)
+            padRightStickY = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzoneRy)
 
             val rt = maxOf(
                 event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
@@ -106,10 +167,19 @@ class InputManager(private val onPauseToggle: () -> Unit) {
 
             // Some Bluetooth controllers report D-pad via HAT axes
             val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+            val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
             padDpadLeft = hatX < -0.5f
             padDpadRight = hatX > 0.5f
+            padDpadUp = hatY < -0.5f
+            padDpadDown = hatY > 0.5f
 
-            if (abs(padSteer) > 0.05f || rt > 0.05f || lt > 0.05f || padDpadLeft || padDpadRight) {
+            val moved = abs(padSteer) > 0.05f ||
+                abs(padStickY) > 0.05f ||
+                abs(padRightStickX) > 0.05f ||
+                abs(padRightStickY) > 0.05f ||
+                rt > 0.05f || lt > 0.05f ||
+                padDpadLeft || padDpadRight || padDpadUp || padDpadDown
+            if (moved) {
                 markGamepadActive(event.device?.name)
             }
             return true
@@ -126,19 +196,35 @@ class InputManager(private val onPauseToggle: () -> Unit) {
 
         when (keyCode) {
             KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_BUTTON_R1 -> {
-                padThrottleDigital = true
+                if (!cursorModeActive) {
+                    padThrottleDigital = true
+                }
                 markGamepadActive(event.device?.name)
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_L1 -> {
-                padBrakeDigital = true
+                if (!cursorModeActive) {
+                    padBrakeDigital = true
+                }
                 markGamepadActive(event.device?.name)
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_A -> {
-                padHandbrake = true
                 markGamepadActive(event.device?.name)
+                if (cursorModeActive) {
+                    padCursorClick = true
+                } else {
+                    padHandbrake = true
+                }
                 return true
+            }
+            KeyEvent.KEYCODE_BUTTON_B -> {
+                markGamepadActive(event.device?.name)
+                if (cursorModeActive && event.repeatCount == 0) {
+                    onBackAction?.invoke()
+                    return true
+                }
+                return false
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 padDpadLeft = true
@@ -147,6 +233,16 @@ class InputManager(private val onPauseToggle: () -> Unit) {
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 padDpadRight = true
+                markGamepadActive(event.device?.name)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                padDpadUp = true
+                markGamepadActive(event.device?.name)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                padDpadDown = true
                 markGamepadActive(event.device?.name)
                 return true
             }
@@ -173,7 +269,11 @@ class InputManager(private val onPauseToggle: () -> Unit) {
             }
             KeyEvent.KEYCODE_BUTTON_A -> {
                 padHandbrake = false
+                padCursorClick = false
                 return true
+            }
+            KeyEvent.KEYCODE_BUTTON_B -> {
+                return cursorModeActive
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 padDpadLeft = false
@@ -183,8 +283,30 @@ class InputManager(private val onPauseToggle: () -> Unit) {
                 padDpadRight = false
                 return true
             }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                padDpadUp = false
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                padDpadDown = false
+                return true
+            }
         }
         return false
+    }
+
+    fun pollCursorInput(): GamepadCursorInput {
+        val dpadX = (if (padDpadRight) 1f else 0f) - (if (padDpadLeft) 1f else 0f)
+        val dpadY = (if (padDpadDown) 1f else 0f) - (if (padDpadUp) 1f else 0f)
+        val moveX = if (abs(padSteer) > 0.01f) padSteer else dpadX
+        val moveY = if (abs(padStickY) > 0.01f) padStickY else dpadY
+        return GamepadCursorInput(
+            moveX = moveX.coerceIn(-1f, 1f),
+            moveY = moveY.coerceIn(-1f, 1f),
+            scrollX = padRightStickX.coerceIn(-1f, 1f),
+            scrollY = padRightStickY.coerceIn(-1f, 1f),
+            clickHeld = padCursorClick
+        )
     }
 
     fun pollControlInput(): ControlInput {
