@@ -2,7 +2,7 @@
 
 3D procedural low-poly arcade racing game built with Kotlin, Jetpack Compose, Material 3, and OpenGL ES 3.0. Zero external 3D asset files.
 
-**Current Version:** `0.1.0.2 (Beta)`
+**Current Version:** `0.1.0.3 (Beta)`
 
 ## Features
 
@@ -46,6 +46,7 @@ During active early development, builds use the **`0.1.x.x (Beta)`** track. Rele
 
 ### Recent Milestones
 
+- **`0.1.0.3 (Beta)`:** Eliminated persistent high-speed animation stutter by moving simulation stepping out of the async `delay(8L)` coroutine loop directly into `GlRaceRenderer.onDrawFrame()` via a VSync-locked `advanceFrame()` 120 Hz fixed sub-step accumulator (max 6 substeps, exact remainder `alpha` interpolation). Switched the race chase camera to heading-locked smooth yaw/height/distance framing, wrapped `wheelSpin` modulo `2*PI` with shortest-angle interpolation, and scoped HUD `StateFlow` collection to `RaceScreenOverlay` at ~15 Hz so the Compose root hosting `GLSurfaceView` no longer recomposes during races.
 - **`0.1.0.2 (Beta)`:** Fixed countdown and post-finish reversing by hard-locking grid velocity during countdown and clamping post-finish braking strictly at `>= 0`. Fixed frozen bot finish times and 60 Hz millisecond truncation drift by switching race/lap/countdown clocks to `Double` seconds, keeping the race clock running until all active cars finish, and sorting podium standings by ascending `finishTimeMs`. Eliminated high-speed snapping/stuttering with sub-frame GL pose interpolation (`prevPose -> currPose`), `dt`-independent exponential chase camera smoothing, `delay(8L)` simulation pacing, and linear spline elevation interpolation (`groundHeightInterpolated`).
 - **`0.1.0.1 (Beta)`:** Fixed adaptive launcher icon rendering across Android launchers by replacing the `<layer-list>` JPEG wrapper with a pre-composed `432x432` PNG foreground (`ic_launcher_fg_art.png`) padded to the safe zone on `#121A1D`, and removed the opaque `<monochrome>` layer that caused blank squares on Android 13+ Themed Icons.
 - **`0.1.0.0 (Beta)`:** Initial open-source proof of concept for **TarmacZero** (`sensorLandscape`, custom burning-wheel-on-tarmac adaptive launcher icon). Added procedural OpenGL ES 3.0 renderer (`ShaderProgram`, `ProceduralGeometryFactory`, `GlRaceRenderer`), 2 closed-spline elevation circuits (**Sunline Sweeper** and **Ridge Switchback**), 60 Hz arcade-sim physics with drift slip and boundary collisions, 3 rubber-banding AI rivals, dual Bluetooth gamepad + automatic Compose touch controls, interactive 3D Garage with DataStore persistence and level 1 to 5 upgrades, 2 to 4 player Wi-Fi/hotspot LAN multiplayer (`_racepoc._udp.` NSD + manual IPv4 + 25 Hz binary UDP host-relayed sync), JVM core unit tests (`TarmacZeroCoreTest`), GitHub Actions signed release APK workflow, and repo-root `README.md`.
@@ -53,7 +54,7 @@ During active early development, builds use the **`0.1.x.x (Beta)`** track. Rele
 ## Architecture
 
 - **UI:** Jetpack Compose, Material 3, `StateFlow` / `collectAsStateWithLifecycle`, bundled local Google Fonts (`Chakra Petch`, `Inter`, `JetBrains Mono`), custom Canvas track minimap (`MainMenuScreen`, `CareerScreen`, `GarageScreen`, `LanLobbyScreen`, `RaceHudOverlay`, `PauseMenuOverlay`, `PodiumScreenOverlay`)
-- **Game Engine & Simulation:** `GameEngine` (60 Hz fixed-timestep loop + lock-free `AtomicReference<RenderSnapshot>`), `VehiclePhysics`, `CarAiController`, `TrackGenerator`, `TrackModels`, `InputManager`
+- **Game Engine & Simulation:** `GameEngine` (VSync-locked `advanceFrame()` with 120 Hz fixed sub-step accumulator and ~15 Hz HUD throttling), `VehiclePhysics`, `CarAiController`, `TrackGenerator`, `TrackModels`, `InputManager`
 - **3D Rendering:** OpenGL ES 3.0 (`ShaderProgram`, `GlMesh`, `MeshBuilder`, `ProceduralGeometryFactory`, `GlRaceRenderer`)
 - **LAN Networking:** `PacketCodec`, `NsdDiscoveryManager`, `LanSessionManager` (host-relayed star UDP on `Dispatchers.IO`)
 - **Persistence:** Jetpack Preferences DataStore (`PlayerProgressRepository`)

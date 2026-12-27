@@ -10,7 +10,6 @@ import com.example.game.model.TrackId
 import com.example.game.model.colorArgbToFloats
 import com.example.game.model.shortestAngleDiffRad
 import com.example.game.track.TrackGenerator
-import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
@@ -18,7 +17,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 class GlRaceRenderer(
-    private val snapshotRef: AtomicReference<RenderSnapshot>
+    private val onAdvanceFrame: (Float) -> RenderSnapshot
 ) : GLSurfaceView.Renderer {
 
     private var shader: ShaderProgram? = null
@@ -33,15 +32,14 @@ class GlRaceRenderer(
     private val wheelModelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
 
-    // Smooth camera state (GL thread only)
-    private var camX = 0f
-    private var camY = 6f
-    private var camZ = -12f
-    private var lookX = 0f
-    private var lookY = 1f
-    private var lookZ = 10f
+    // Smooth heading-locked camera state (GL thread only)
+    private var camYaw = 0f
+    private var camY = 4.35f
+    private var camDist = 9.4f
     private var camInitialized = false
     private var lastMode: RenderMode? = null
+    private var lastFocusX = 0f
+    private var lastFocusZ = 0f
     private var lastFrameTimeNanos: Long = 0L
     private var aspectRatio = 16f / 9f
 
@@ -68,7 +66,16 @@ class GlRaceRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        val snap = snapshotRef.get()
+        val nowNanos = System.nanoTime()
+        val frameDt = if (lastFrameTimeNanos == 0L) {
+            1f / 60f
+        } else {
+            ((nowNanos - lastFrameTimeNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+        }
+        lastFrameTimeNanos = nowNanos
+
+        // Advance physics synchronously locked to hardware VSync before drawing
+        val snap = onAdvanceFrame(frameDt)
         val s = shader ?: return
         val cars = carMeshes ?: return
 
@@ -81,8 +88,8 @@ class GlRaceRenderer(
 
         when (snap.mode) {
             RenderMode.GARAGE_PREVIEW -> drawGarage(s, cars, snap)
-            RenderMode.MENU_ORBIT -> drawWorldScene(s, cars, snap, isMenuOrbit = true)
-            RenderMode.RACE_CHASE -> drawWorldScene(s, cars, snap, isMenuOrbit = false)
+            RenderMode.MENU_ORBIT -> drawWorldScene(s, cars, snap, isMenuOrbit = true, frameDt = frameDt)
+            RenderMode.RACE_CHASE -> drawWorldScene(s, cars, snap, isMenuOrbit = false, frameDt = frameDt)
         }
     }
 
@@ -144,7 +151,8 @@ class GlRaceRenderer(
         s: ShaderProgram,
         cars: CarMeshSet,
         snap: RenderSnapshot,
-        isMenuOrbit: Boolean
+        isMenuOrbit: Boolean,
+        frameDt: Float
     ) {
         // Crisp Daylight Asphalt sky & horizon fog
         val skyR = 0.58f
@@ -153,29 +161,12 @@ class GlRaceRenderer(
         GLES30.glClearColor(skyR, skyG, skyB, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        val nowNanos = System.nanoTime()
-        val frameDt = if (lastFrameTimeNanos == 0L) {
-            1f / 60f
-        } else {
-            ((nowNanos - lastFrameTimeNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-        }
-        lastFrameTimeNanos = nowNanos
-
-        // Smooth sub-frame alpha between previous and latest 60 Hz physics step
-        val elapsedSinceSnap = if (snap.snapshotTimeNanos > 0L) {
-            ((nowNanos - snap.snapshotTimeNanos) / 16_666_667f).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val interpAlpha = if (isMenuOrbit) 1f else (snap.interpAlpha + elapsedSinceSnap).coerceIn(0f, 1f)
-
         val focusCar = snap.cars.firstOrNull { it.id == snap.focusCarId } ?: snap.cars.firstOrNull()
-        val focusInterp = focusCar?.let { interpolateCar(it, interpAlpha) }
 
-        val fov = if (isMenuOrbit || focusInterp == null) {
+        val fov = if (isMenuOrbit || focusCar == null) {
             50f
         } else {
-            (54f + (kotlin.math.abs(focusInterp.speedMps) / 55f) * 10f).coerceIn(54f, 65f)
+            (54f + (kotlin.math.abs(focusCar.speedMps) / 55f) * 10f).coerceIn(54f, 65f)
         }
         Matrix.perspectiveM(projMatrix, 0, fov, aspectRatio, 0.35f, 440f)
 
@@ -187,37 +178,38 @@ class GlRaceRenderer(
             val tz = anchor.z + cos(orbitAngle) * 12.5f - 6.0f
             val ty = anchor.y + 4.8f
             Matrix.setLookAtM(viewMatrix, 0, tx, ty, tz, anchor.x, anchor.y + 0.9f, anchor.z - 5.5f, 0f, 1f, 0f)
-        } else if (focusInterp != null) {
-            val fx = sin(focusInterp.headingYaw)
-            val fz = cos(focusInterp.headingYaw)
-            val desiredCamX = focusInterp.x - fx * 9.8f
-            val desiredCamY = focusInterp.y + 4.35f
-            val desiredCamZ = focusInterp.z - fz * 9.8f
+        } else if (focusCar != null) {
+            val dxJump = focusCar.x - lastFocusX
+            val dzJump = focusCar.z - lastFocusZ
+            val teleported = dxJump * dxJump + dzJump * dzJump > 25f
+            lastFocusX = focusCar.x
+            lastFocusZ = focusCar.z
 
-            val desiredLookX = focusInterp.x + fx * 6.5f
-            val desiredLookY = focusInterp.y + 1.1f
-            val desiredLookZ = focusInterp.z + fz * 6.5f
+            val speedRatio = (kotlin.math.abs(focusCar.speedMps) / 55f).coerceIn(0f, 1f)
+            val desiredDist = 9.0f + speedRatio * 1.45f
+            val desiredY = focusCar.y + 4.25f
 
-            if (!camInitialized) {
-                camX = desiredCamX
-                camY = desiredCamY
-                camZ = desiredCamZ
-                lookX = desiredLookX
-                lookY = desiredLookY
-                lookZ = desiredLookZ
+            if (!camInitialized || teleported) {
+                camYaw = focusCar.headingYaw
+                camY = desiredY
+                camDist = desiredDist
                 camInitialized = true
             } else {
-                // Frame-rate-independent exponential smoothing avoids high-speed jitter
-                val posAlpha = 1f - exp(-11.5f * frameDt)
-                val lookAlpha = 1f - exp(-18.0f * frameDt)
-                camX += (desiredCamX - camX) * posAlpha
-                camY += (desiredCamY - camY) * posAlpha
-                camZ += (desiredCamZ - camZ) * posAlpha
-                lookX += (desiredLookX - lookX) * lookAlpha
-                lookY += (desiredLookY - lookY) * lookAlpha
-                lookZ += (desiredLookZ - lookZ) * lookAlpha
+                // Heading-locked smooth yaw + distance keeps the car rock-steady in the viewport at top speed
+                val yawAlpha = 1f - exp(-9.0f * frameDt)
+                val heightAlpha = 1f - exp(-10.0f * frameDt)
+                val distAlpha = 1f - exp(-5.0f * frameDt)
+                camYaw += shortestAngleDiffRad(camYaw, focusCar.headingYaw) * yawAlpha
+                camY += (desiredY - camY) * heightAlpha
+                camDist += (desiredDist - camDist) * distAlpha
             }
-            Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f)
+
+            val cx = focusCar.x - sin(camYaw) * camDist
+            val cz = focusCar.z - cos(camYaw) * camDist
+            val lookX = focusCar.x + sin(camYaw) * 6.5f
+            val lookY = focusCar.y + 1.15f
+            val lookZ = focusCar.z + cos(camYaw) * 6.5f
+            Matrix.setLookAtM(viewMatrix, 0, cx, camY, cz, lookX, lookY, lookZ, 0f, 1f, 0f)
         } else {
             Matrix.setLookAtM(viewMatrix, 0, 0f, 8f, -16f, 0f, 0f, 10f, 0f, 1f, 0f)
         }
@@ -233,25 +225,10 @@ class GlRaceRenderer(
         Matrix.setIdentityM(modelMatrix, 0)
         drawMesh(s, ensureTrackMesh(snap.trackId), modelMatrix, tintArgb = null, brakeGlow = 0f)
 
-        // Cars (drawn with interpolated sub-frame poses)
+        // Cars (already VSync-interpolated by GameEngine.advanceFrame)
         for (car in snap.cars) {
-            val drawState = if (isMenuOrbit) car else interpolateCar(car, interpAlpha)
-            drawCar(s, cars, drawState)
+            drawCar(s, cars, car)
         }
-    }
-
-    private fun interpolateCar(c: CarRenderState, alpha: Float): CarRenderState {
-        val a = alpha.coerceIn(0f, 1f)
-        val yaw = c.prevHeadingYaw + shortestAngleDiffRad(c.prevHeadingYaw, c.headingYaw) * a
-        return c.copy(
-            x = c.prevX + (c.x - c.prevX) * a,
-            y = c.prevY + (c.y - c.prevY) * a,
-            z = c.prevZ + (c.z - c.prevZ) * a,
-            headingYaw = yaw,
-            pitch = c.prevPitch + (c.pitch - c.prevPitch) * a,
-            roll = c.prevRoll + (c.roll - c.prevRoll) * a,
-            wheelSpin = c.prevWheelSpin + (c.wheelSpin - c.prevWheelSpin) * a
-        )
     }
 
     private fun drawCar(s: ShaderProgram, meshes: CarMeshSet, car: CarRenderState) {

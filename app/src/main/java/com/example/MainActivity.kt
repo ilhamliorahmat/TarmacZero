@@ -115,7 +115,6 @@ private fun TarmacZeroApp(
 ) {
     val screen by gameEngine.screen.collectAsStateWithLifecycle()
     val profile by gameEngine.profile.collectAsStateWithLifecycle()
-    val hud by gameEngine.hud.collectAsStateWithLifecycle()
     val lanState by gameEngine.lanState.collectAsStateWithLifecycle()
     val inputMode by gameEngine.inputManager.inputMode.collectAsStateWithLifecycle()
     val gamepadName by gameEngine.inputManager.gamepadName.collectAsStateWithLifecycle()
@@ -138,7 +137,7 @@ private fun TarmacZeroApp(
                     GLSurfaceView(ctx).apply {
                         setEGLContextClientVersion(3)
                         preserveEGLContextOnPause = true
-                        setRenderer(GlRaceRenderer(gameEngine.renderSnapshotRef))
+                        setRenderer(GlRaceRenderer { dt -> gameEngine.advanceFrame(dt) })
                         renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                         onGlViewCreated(this)
                     }
@@ -214,26 +213,32 @@ private fun TarmacZeroApp(
                 )
             }
             ScreenRoute.RACING -> {
-                RaceHudOverlay(
-                    hud = hud,
-                    inputManager = gameEngine.inputManager,
-                    onPauseClick = { gameEngine.togglePause() }
-                )
-                if (hud.phase == RacePhase.PAUSED) {
-                    PauseMenuOverlay(
-                        isLanRace = hud.isLanRace,
-                        onResume = { gameEngine.togglePause() },
-                        onRestart = { gameEngine.restartRace() },
-                        onExitToMenu = { gameEngine.exitToMenu() }
-                    )
-                } else if (hud.phase == RacePhase.FINISHED) {
-                    PodiumScreenOverlay(
-                        hud = hud,
-                        onRaceAgain = { gameEngine.restartRace() },
-                        onExitToMenu = { gameEngine.exitToMenu() }
-                    )
-                }
+                RaceScreenOverlay(gameEngine = gameEngine)
             }
         }
+    }
+}
+
+@Composable
+private fun RaceScreenOverlay(gameEngine: GameEngine) {
+    val hud by gameEngine.hud.collectAsStateWithLifecycle()
+    RaceHudOverlay(
+        hud = hud,
+        inputManager = gameEngine.inputManager,
+        onPauseClick = { gameEngine.togglePause() }
+    )
+    if (hud.phase == RacePhase.PAUSED) {
+        PauseMenuOverlay(
+            isLanRace = hud.isLanRace,
+            onResume = { gameEngine.togglePause() },
+            onRestart = { gameEngine.restartRace() },
+            onExitToMenu = { gameEngine.exitToMenu() }
+        )
+    } else if (hud.phase == RacePhase.FINISHED) {
+        PodiumScreenOverlay(
+            hud = hud,
+            onRaceAgain = { gameEngine.restartRace() },
+            onExitToMenu = { gameEngine.exitToMenu() }
+        )
     }
 }

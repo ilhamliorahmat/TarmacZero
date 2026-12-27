@@ -28,15 +28,12 @@ import com.example.game.track.TrackDefinition
 import com.example.game.track.TrackGenerator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 
@@ -95,13 +92,11 @@ class GameEngine(context: Context) {
     private var racePhase: RacePhase = RacePhase.IDLE
     private var countdownRemainingSec: Double = 0.0
     private var totalRaceElapsedSec: Double = 0.0
-    private var lastRenderAlpha: Float = 1f
-    private var lastRenderTimestampNs: Long = 0L
+    private var simAccumulatorSec: Double = 0.0
+    private var hudAccumSec: Float = 0f
     private var creditsEarnedThisRace: Int = 0
     private var resultRecorded: Boolean = false
     private var menuTimeSec: Float = 0f
-
-    private var simJob: Job? = null
 
     init {
         inputManager.hasConnectedGamepad()
@@ -122,7 +117,6 @@ class GameEngine(context: Context) {
             }
         }
         setupMenuPreviewCars()
-        startSimulationLoop()
     }
 
     private fun setupMenuPreviewCars() {
@@ -234,6 +228,8 @@ class GameEngine(context: Context) {
             racePhase = RacePhase.COUNTDOWN
             countdownRemainingSec = 3.0
             totalRaceElapsedSec = 0.0
+            simAccumulatorSec = 0.0
+            hudAccumSec = 0f
             creditsEarnedThisRace = 0
             resultRecorded = false
         }
@@ -290,6 +286,8 @@ class GameEngine(context: Context) {
             racePhase = RacePhase.COUNTDOWN
             countdownRemainingSec = startPacket.countdownMs.toDouble().coerceIn(2000.0, 4000.0) / 1000.0
             totalRaceElapsedSec = 0.0
+            simAccumulatorSec = 0.0
+            hudAccumSec = 0f
             creditsEarnedThisRace = 0
             resultRecorded = false
         }
@@ -426,42 +424,37 @@ class GameEngine(context: Context) {
         lanManager.joinDiscoveredHost(host, _profile.value)
     }
 
-    private fun startSimulationLoop() {
-        simJob?.cancel()
-        simJob = scope.launch {
-            val fixedDt = 1f / 60f
-            val fixedStepNanos = 16_666_667L
-            var accumulatorNs = 0L
-            var lastTimeNs = System.nanoTime()
-            var hudCounter = 0
+    /**
+     * Driven directly by GlRaceRenderer.onDrawFrame() on hardware VSync.
+     * Eliminates coroutine scheduler jitter, missed/double ticks, and cross-thread race stutter.
+     */
+    fun advanceFrame(rawFrameDtSec: Float): RenderSnapshot {
+        val frameDt = rawFrameDtSec.coerceIn(0.001f, 0.05f)
+        val fixedDt = 1f / 120f
+        val fixedDtDouble = 1.0 / 120.0
 
-            while (isActive) {
-                val nowNs = System.nanoTime()
-                val elapsedNs = (nowNs - lastTimeNs).coerceIn(0L, 66_666_668L)
-                lastTimeNs = nowNs
-                accumulatorNs += elapsedNs
+        simAccumulatorSec += frameDt.toDouble()
+        var steps = 0
+        while (simAccumulatorSec >= fixedDtDouble && steps < 6) {
+            stepSimulation(fixedDt)
+            simAccumulatorSec -= fixedDtDouble
+            steps++
+        }
+        if (steps >= 6) {
+            simAccumulatorSec = simAccumulatorSec.coerceAtMost(fixedDtDouble)
+        }
 
-                var steps = 0
-                while (accumulatorNs >= fixedStepNanos && steps < 4) {
-                    stepSimulation(fixedDt)
-                    accumulatorNs -= fixedStepNanos
-                    steps++
-                }
-                if (steps >= 4) {
-                    accumulatorNs = accumulatorNs.coerceAtMost(fixedStepNanos)
-                }
+        val alpha = (simAccumulatorSec / fixedDtDouble).toFloat().coerceIn(0f, 1f)
 
-                lastRenderAlpha = (accumulatorNs.toDouble() / fixedStepNanos.toDouble()).toFloat().coerceIn(0f, 1f)
-                lastRenderTimestampNs = System.nanoTime()
-                publishRenderSnapshot()
-                hudCounter++
-                if (hudCounter >= 3) { // ~30 Hz HUD update
-                    hudCounter = 0
-                    publishHudSnapshot()
-                }
-                delay(8L)
+        if (_screen.value == ScreenRoute.RACING) {
+            hudAccumSec += frameDt
+            if (hudAccumSec >= 0.066f) { // ~15 Hz keeps HUD crisp without Choreographer stutter
+                hudAccumSec = 0f
+                publishHudSnapshot()
             }
         }
+
+        return buildInterpolatedRenderSnapshot(alpha)
     }
 
     private fun stepSimulation(dt: Float) {
@@ -554,6 +547,10 @@ class GameEngine(context: Context) {
     }
 
     private fun publishRenderSnapshot() {
+        renderSnapshotRef.set(buildInterpolatedRenderSnapshot(1f))
+    }
+
+    private fun buildInterpolatedRenderSnapshot(alpha: Float): RenderSnapshot {
         val currentScreen = _screen.value
         val p = _profile.value
         val mode = when (currentScreen) {
@@ -561,51 +558,50 @@ class GameEngine(context: Context) {
             ScreenRoute.RACING -> RenderMode.RACE_CHASE
             else -> RenderMode.MENU_ORBIT
         }
+        val a = alpha.coerceIn(0f, 1f)
         val carsCopy = synchronized(simLock) {
             activeCars.filter { it.remoteConnected }.map { c ->
+                val yawDiff = com.example.game.model.shortestAngleDiffRad(c.prevHeadingYaw, c.headingYaw)
+                val ix = c.prevX + (c.x - c.prevX) * a
+                val iy = c.prevY + (c.y - c.prevY) * a
+                val iz = c.prevZ + (c.z - c.prevZ) * a
+                val iyaw = c.prevHeadingYaw + yawDiff * a
+                val ipitch = c.prevPitch + (c.pitch - c.prevPitch) * a
+                val iroll = c.prevRoll + (c.roll - c.prevRoll) * a
+                val wheelDiff = com.example.game.model.shortestAngleDiffRad(c.prevWheelSpin, c.wheelSpin)
+                val iwheel = c.prevWheelSpin + wheelDiff * a
                 CarRenderState(
                     id = c.id,
                     name = c.name,
                     bodyColorArgb = c.bodyColorArgb,
                     accentColorArgb = c.accentColorArgb,
-                    x = c.x,
-                    y = c.y,
-                    z = c.z,
-                    headingYaw = c.headingYaw,
-                    pitch = c.pitch,
-                    roll = c.roll,
+                    x = ix,
+                    y = iy,
+                    z = iz,
+                    headingYaw = iyaw,
+                    pitch = ipitch,
+                    roll = iroll,
                     wheelSteer = c.wheelSteer,
-                    wheelSpin = c.wheelSpin,
+                    wheelSpin = iwheel,
                     speedMps = c.speedMps(),
                     braking = c.braking,
                     drifting = c.drifting,
                     isLocalPlayer = c.isLocalPlayer,
                     isRemote = c.isRemote,
                     lap = c.lap,
-                    raceProgress = c.raceProgress,
-                    prevX = c.prevX,
-                    prevY = c.prevY,
-                    prevZ = c.prevZ,
-                    prevHeadingYaw = c.prevHeadingYaw,
-                    prevPitch = c.prevPitch,
-                    prevRoll = c.prevRoll,
-                    prevWheelSpin = c.prevWheelSpin
+                    raceProgress = c.raceProgress
                 )
             }
         }
-        renderSnapshotRef.set(
-            RenderSnapshot(
-                mode = mode,
-                trackId = activeTrack.trackId,
-                cars = carsCopy,
-                focusCarId = localCarId,
-                garageYawDeg = _garageYawDeg.value,
-                garageBodyColorArgb = p.bodyColorArgb,
-                garageAccentColorArgb = p.accentColorArgb,
-                menuTimeSec = menuTimeSec,
-                interpAlpha = lastRenderAlpha,
-                snapshotTimeNanos = lastRenderTimestampNs
-            )
+        return RenderSnapshot(
+            mode = mode,
+            trackId = activeTrack.trackId,
+            cars = carsCopy,
+            focusCarId = localCarId,
+            garageYawDeg = _garageYawDeg.value,
+            garageBodyColorArgb = p.bodyColorArgb,
+            garageAccentColorArgb = p.accentColorArgb,
+            menuTimeSec = menuTimeSec
         )
     }
 
@@ -670,7 +666,6 @@ class GameEngine(context: Context) {
     }
 
     fun release() {
-        simJob?.cancel()
         lanManager.release()
         scope.cancel()
     }

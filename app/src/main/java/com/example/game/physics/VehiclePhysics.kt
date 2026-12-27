@@ -320,7 +320,8 @@ object VehiclePhysics {
 
         val targetWheelSteer = -steerInput * 0.48f
         car.wheelSteer += (targetWheelSteer - car.wheelSteer) * min(1f, 14f * dt)
-        car.wheelSpin += (forwardVel / 0.36f) * dt
+        val twoPi = (Math.PI * 2.0).toFloat()
+        car.wheelSpin = (car.wheelSpin + (forwardVel / 0.36f) * dt) % twoPi
 
         car.signedSpeed = forwardVel
         car.braking = isBraking
@@ -394,7 +395,8 @@ object VehiclePhysics {
         car.headingYaw = normalizeAngleRad(car.headingYaw + yawDiff * min(1f, dt * 14f))
         car.signedSpeed += (car.netTargetSpeed - car.signedSpeed) * min(1f, dt * 12f)
         car.wheelSteer += (car.netTargetSteer - car.wheelSteer) * min(1f, dt * 14f)
-        car.wheelSpin += (car.signedSpeed / 0.36f) * dt
+        val twoPi = (Math.PI * 2.0).toFloat()
+        car.wheelSpin = (car.wheelSpin + (car.signedSpeed / 0.36f) * dt) % twoPi
 
         val proj = track.projectPoint(car.x, car.z, car.sampleIndex)
         car.sampleIndex = proj.sampleIndex
