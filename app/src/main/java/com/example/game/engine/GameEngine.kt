@@ -16,6 +16,7 @@ import com.example.game.model.RaceResultEntry
 import com.example.game.model.RenderMode
 import com.example.game.model.RenderSnapshot
 import com.example.game.model.ScreenRoute
+import com.example.game.model.TrackBiome
 import com.example.game.model.TrackId
 import com.example.game.model.UpgradeType
 import com.example.game.net.LanPacket
@@ -87,6 +88,7 @@ class GameEngine(context: Context) {
     // Simulation state (accessed on simulation loop or synchronized via simLock)
     private val simLock = Any()
     private var activeTrack: TrackDefinition = TrackGenerator.getTrack(TrackId.SUNLINE_OVAL)
+    private var activeBiome: TrackBiome = TrackId.SUNLINE_OVAL.defaultBiome
     private val activeCars = mutableListOf<CarPhysicsState>()
     private val aiControllers = mutableMapOf<Int, CarAiController>()
     private var localCarId: Int = 0
@@ -126,6 +128,7 @@ class GameEngine(context: Context) {
     private fun setupMenuPreviewCars() {
         synchronized(simLock) {
             activeTrack = TrackGenerator.getTrack(TrackId.SUNLINE_OVAL)
+            activeBiome = TrackId.SUNLINE_OVAL.defaultBiome
             activeCars.clear()
             aiControllers.clear()
             val p = _profile.value
@@ -184,13 +187,19 @@ class GameEngine(context: Context) {
         garageDragging = false
     }
 
-    fun startSinglePlayerRace(trackId: TrackId) {
+    fun startQuickRace() {
+        val randomBiome = TrackBiome.entries.random()
+        startSinglePlayerRace(TrackId.SUNLINE_OVAL, randomBiome)
+    }
+
+    fun startSinglePlayerRace(trackId: TrackId, biome: TrackBiome = trackId.defaultBiome) {
         lanManager.leaveSession()
         val p = _profile.value
         synchronized(simLock) {
             isLanRace = false
             isLanHost = false
             activeTrack = TrackGenerator.getTrack(trackId)
+            activeBiome = biome
             activeCars.clear()
             aiControllers.clear()
 
@@ -259,6 +268,7 @@ class GameEngine(context: Context) {
             isLanRace = true
             isLanHost = isHost
             activeTrack = TrackGenerator.getTrack(trackId)
+            activeBiome = trackId.defaultBiome
             activeCars.clear()
             aiControllers.clear()
             localCarId = myPlayerId
@@ -376,7 +386,7 @@ class GameEngine(context: Context) {
         if (isLanRace) {
             exitToMenu()
         } else {
-            startSinglePlayerRace(activeTrack.trackId)
+            startSinglePlayerRace(activeTrack.trackId, activeBiome)
         }
     }
 
@@ -621,6 +631,7 @@ class GameEngine(context: Context) {
         return RenderSnapshot(
             mode = mode,
             trackId = activeTrack.trackId,
+            biome = activeBiome,
             cars = carsCopy,
             focusCarId = localCarId,
             garageYawDeg = _garageYawDeg.value,

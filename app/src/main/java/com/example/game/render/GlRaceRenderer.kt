@@ -6,6 +6,7 @@ import android.opengl.Matrix
 import com.example.game.model.CarRenderState
 import com.example.game.model.RenderMode
 import com.example.game.model.RenderSnapshot
+import com.example.game.model.TrackBiome
 import com.example.game.model.TrackId
 import com.example.game.model.colorArgbToFloats
 import com.example.game.model.shortestAngleDiffRad
@@ -23,7 +24,7 @@ class GlRaceRenderer(
     private var shader: ShaderProgram? = null
     private var carMeshes: CarMeshSet? = null
     private var garagePlatform: GlMesh? = null
-    private val trackMeshes = mutableMapOf<TrackId, GlMesh>()
+    private val trackMeshes = mutableMapOf<Pair<TrackId, TrackBiome>, GlMesh>()
 
     private val viewMatrix = FloatArray(16)
     private val projMatrix = FloatArray(16)
@@ -53,8 +54,11 @@ class GlRaceRenderer(
         carMeshes = ProceduralGeometryFactory.buildCarMeshes()
         garagePlatform = ProceduralGeometryFactory.buildGaragePlatform()
         trackMeshes.clear()
-        trackMeshes[TrackId.SUNLINE_OVAL] = ProceduralGeometryFactory.buildTrackMesh(
-            TrackGenerator.getTrack(TrackId.SUNLINE_OVAL)
+        val initialTrack = TrackId.SUNLINE_OVAL
+        val initialBiome = initialTrack.defaultBiome
+        trackMeshes[initialTrack to initialBiome] = ProceduralGeometryFactory.buildTrackMesh(
+            TrackGenerator.getTrack(initialTrack),
+            initialBiome
         )
         camInitialized = false
     }
@@ -62,7 +66,7 @@ class GlRaceRenderer(
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES30.glViewport(0, 0, width, height.coerceAtLeast(1))
         aspectRatio = width.toFloat() / height.coerceAtLeast(1).toFloat()
-        Matrix.perspectiveM(projMatrix, 0, 56f, aspectRatio, 0.35f, 460f)
+        Matrix.perspectiveM(projMatrix, 0, 56f, aspectRatio, 0.35f, 680f)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -93,9 +97,9 @@ class GlRaceRenderer(
         }
     }
 
-    private fun ensureTrackMesh(trackId: TrackId): GlMesh {
-        return trackMeshes.getOrPut(trackId) {
-            ProceduralGeometryFactory.buildTrackMesh(TrackGenerator.getTrack(trackId))
+    private fun ensureTrackMesh(trackId: TrackId, biome: TrackBiome): GlMesh {
+        return trackMeshes.getOrPut(trackId to biome) {
+            ProceduralGeometryFactory.buildTrackMesh(TrackGenerator.getTrack(trackId), biome)
         }
     }
 
@@ -154,11 +158,9 @@ class GlRaceRenderer(
         isMenuOrbit: Boolean,
         frameDt: Float
     ) {
-        // Crisp Daylight Asphalt sky & horizon fog
-        val skyR = 0.58f
-        val skyG = 0.74f
-        val skyB = 0.88f
-        GLES30.glClearColor(skyR, skyG, skyB, 1.0f)
+        val biome = snap.biome
+        val sky = biome.sky
+        GLES30.glClearColor(sky.r, sky.g, sky.b, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
         val focusCar = snap.cars.firstOrNull { it.id == snap.focusCarId } ?: snap.cars.firstOrNull()
@@ -168,7 +170,7 @@ class GlRaceRenderer(
         } else {
             (54f + (kotlin.math.abs(focusCar.speedMps) / 55f) * 10f).coerceIn(54f, 65f)
         }
-        Matrix.perspectiveM(projMatrix, 0, fov, aspectRatio, 0.35f, 440f)
+        Matrix.perspectiveM(projMatrix, 0, fov, aspectRatio, 0.35f, 680f)
 
         if (isMenuOrbit) {
             val track = TrackGenerator.getTrack(snap.trackId)
@@ -216,14 +218,14 @@ class GlRaceRenderer(
 
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        GLES30.glUniform3f(s.uLightDir, 0.42f, 0.84f, -0.34f)
-        GLES30.glUniform3f(s.uFogColor, skyR, skyG, skyB)
-        GLES30.glUniform1f(s.uFogStart, 95f)
-        GLES30.glUniform1f(s.uFogEnd, 360f)
+        GLES30.glUniform3f(s.uLightDir, biome.lightX, biome.lightY, biome.lightZ)
+        GLES30.glUniform3f(s.uFogColor, sky.r, sky.g, sky.b)
+        GLES30.glUniform1f(s.uFogStart, biome.fogStart)
+        GLES30.glUniform1f(s.uFogEnd, biome.fogEnd)
 
         // Track
         Matrix.setIdentityM(modelMatrix, 0)
-        drawMesh(s, ensureTrackMesh(snap.trackId), modelMatrix, tintArgb = null, brakeGlow = 0f)
+        drawMesh(s, ensureTrackMesh(snap.trackId, biome), modelMatrix, tintArgb = null, brakeGlow = 0f)
 
         // Cars (already VSync-interpolated by GameEngine.advanceFrame)
         for (car in snap.cars) {

@@ -16,18 +16,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.game.model.PlayerProfile
+import com.example.game.model.TrackBiome
 import com.example.game.model.TrackId
 import com.example.game.model.formatRaceTimeMs
 import com.example.game.track.TrackGenerator
@@ -52,18 +60,19 @@ import com.example.ui.theme.TarmacSurfaceHigh
 fun CareerScreen(
     profile: PlayerProfile,
     onBack: () -> Unit,
-    onStartTrack: (TrackId) -> Unit,
+    onStartTrack: (TrackId, TrackBiome?) -> Unit,
     onUnlockTrack: (TrackId) -> Unit
 ) {
     BackHandler(onBack = onBack)
     val slant = rememberSlantShape(6.dp)
+    var selectedBiome by remember { mutableStateOf<TrackBiome?>(null) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(TarmacDeep.copy(alpha = 0.87f))
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             ScreenTopHeader(
@@ -73,7 +82,39 @@ fun CareerScreen(
                 backTestTag = "career_back_button"
             )
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
+
+            // Biome lighting & scenery selector (Auto uses each track's default mood)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "MOOD",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+                BiomeChip(
+                    label = "Auto",
+                    selected = selectedBiome == null,
+                    onClick = { selectedBiome = null },
+                    testTag = "career_biome_auto"
+                )
+                TrackBiome.entries.forEach { biome ->
+                    BiomeChip(
+                        label = biome.displayName,
+                        selected = selectedBiome == biome,
+                        onClick = { selectedBiome = biome },
+                        testTag = "career_biome_${biome.name.lowercase()}"
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier
@@ -229,7 +270,7 @@ fun CareerScreen(
                                 if (unlocked) {
                                     TarmacPrimaryButton(
                                         text = "Race Circuit",
-                                        onClick = { onStartTrack(trackId) },
+                                        onClick = { onStartTrack(trackId, selectedBiome) },
                                         icon = Icons.Default.PlayArrow,
                                         modifier = Modifier.fillMaxWidth(),
                                         testTag = "career_race_${trackId.id}"
@@ -249,6 +290,42 @@ fun CareerScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BiomeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val shape = rememberSlantShape(5.dp)
+    val bg = if (selected) FlameOrange else TarmacSurfaceHigh
+    val fg = if (selected) TarmacDeep else AsphaltWhite
+    val border = if (selected) FlameOrange else TarmacBorder
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .testTag(testTag)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(bg)
+                .border(1.dp, border, shape)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = fg,
+                maxLines = 1
+            )
         }
     }
 }

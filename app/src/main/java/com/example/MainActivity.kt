@@ -262,10 +262,7 @@ private fun TarmacZeroApp(
                     profile = profile,
                     inputMode = inputMode,
                     gamepadName = gamepadName,
-                    onQuickRace = {
-                        val unlocked = com.example.game.model.TrackId.SUNLINE_OVAL
-                        gameEngine.startSinglePlayerRace(unlocked)
-                    },
+                    onQuickRace = { gameEngine.startQuickRace() },
                     onOpenCareer = { gameEngine.navigateTo(ScreenRoute.CAREER) },
                     onOpenLan = { gameEngine.navigateTo(ScreenRoute.LAN_LOBBY) },
                     onOpenGarage = { gameEngine.navigateTo(ScreenRoute.GARAGE) },
@@ -278,7 +275,9 @@ private fun TarmacZeroApp(
                 CareerScreen(
                     profile = profile,
                     onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
-                    onStartTrack = { gameEngine.startSinglePlayerRace(it) },
+                    onStartTrack = { trackId, biome ->
+                        gameEngine.startSinglePlayerRace(trackId, biome ?: trackId.defaultBiome)
+                    },
                     onUnlockTrack = { gameEngine.unlockTrack(it) }
                 )
             }

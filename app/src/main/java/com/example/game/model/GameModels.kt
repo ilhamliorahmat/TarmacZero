@@ -18,6 +18,112 @@ enum class RenderMode {
     RACE_CHASE
 }
 
+data class RGB(val r: Float, val g: Float, val b: Float)
+
+enum class TrackBiome(
+    val displayName: String,
+    val sky: RGB,
+    val fogStart: Float,
+    val fogEnd: Float,
+    val lightX: Float,
+    val lightY: Float,
+    val lightZ: Float,
+    val ground: RGB,
+    val shoulderA: RGB,
+    val shoulderB: RGB,
+    val mountainA: RGB,
+    val mountainB: RGB,
+    val foliageA: RGB,
+    val foliageB: RGB,
+    val straightCurbA: RGB,
+    val straightCurbB: RGB,
+    val cornerCurbA: RGB,
+    val cornerCurbB: RGB,
+    val pylonLamp: RGB,
+    val gantryAccent: RGB
+) {
+    SUNLIT(
+        displayName = "Sunlit",
+        sky = RGB(0.55f, 0.74f, 0.90f),
+        fogStart = 120f,
+        fogEnd = 460f,
+        lightX = 0.44f, lightY = 0.84f, lightZ = -0.32f,
+        ground = RGB(0.26f, 0.43f, 0.22f),
+        shoulderA = RGB(0.32f, 0.50f, 0.24f),
+        shoulderB = RGB(0.28f, 0.46f, 0.22f),
+        mountainA = RGB(0.42f, 0.48f, 0.40f),
+        mountainB = RGB(0.36f, 0.43f, 0.37f),
+        foliageA = RGB(0.18f, 0.44f, 0.20f),
+        foliageB = RGB(0.23f, 0.52f, 0.23f),
+        straightCurbA = RGB(0.95f, 0.44f, 0.12f),
+        straightCurbB = RGB(0.92f, 0.93f, 0.95f),
+        cornerCurbA = RGB(0.88f, 0.19f, 0.18f),
+        cornerCurbB = RGB(0.95f, 0.96f, 0.96f),
+        pylonLamp = RGB(0.98f, 0.62f, 0.20f),
+        gantryAccent = RGB(0.99f, 0.42f, 0.10f)
+    ),
+    ALPINE(
+        displayName = "Alpine",
+        sky = RGB(0.62f, 0.76f, 0.86f),
+        fogStart = 100f,
+        fogEnd = 420f,
+        lightX = -0.38f, lightY = 0.78f, lightZ = 0.48f,
+        ground = RGB(0.22f, 0.33f, 0.27f),
+        shoulderA = RGB(0.27f, 0.39f, 0.31f),
+        shoulderB = RGB(0.32f, 0.37f, 0.34f),
+        mountainA = RGB(0.40f, 0.45f, 0.50f),
+        mountainB = RGB(0.62f, 0.67f, 0.72f),
+        foliageA = RGB(0.12f, 0.30f, 0.20f),
+        foliageB = RGB(0.16f, 0.37f, 0.24f),
+        straightCurbA = RGB(0.22f, 0.58f, 0.88f),
+        straightCurbB = RGB(0.90f, 0.93f, 0.96f),
+        cornerCurbA = RGB(0.85f, 0.20f, 0.22f),
+        cornerCurbB = RGB(0.94f, 0.95f, 0.97f),
+        pylonLamp = RGB(0.88f, 0.94f, 1.00f),
+        gantryAccent = RGB(0.22f, 0.64f, 0.92f)
+    ),
+    CANYON(
+        displayName = "Canyon",
+        sky = RGB(0.88f, 0.72f, 0.55f),
+        fogStart = 110f,
+        fogEnd = 440f,
+        lightX = 0.62f, lightY = 0.66f, lightZ = -0.42f,
+        ground = RGB(0.62f, 0.42f, 0.27f),
+        shoulderA = RGB(0.68f, 0.46f, 0.29f),
+        shoulderB = RGB(0.58f, 0.39f, 0.24f),
+        mountainA = RGB(0.64f, 0.34f, 0.22f),
+        mountainB = RGB(0.52f, 0.28f, 0.19f),
+        foliageA = RGB(0.38f, 0.42f, 0.22f),
+        foliageB = RGB(0.46f, 0.46f, 0.24f),
+        straightCurbA = RGB(0.95f, 0.66f, 0.14f),
+        straightCurbB = RGB(0.26f, 0.24f, 0.22f),
+        cornerCurbA = RGB(0.94f, 0.38f, 0.12f),
+        cornerCurbB = RGB(0.95f, 0.90f, 0.80f),
+        pylonLamp = RGB(1.00f, 0.78f, 0.32f),
+        gantryAccent = RGB(0.96f, 0.54f, 0.12f)
+    ),
+    TWILIGHT(
+        displayName = "Twilight",
+        sky = RGB(0.22f, 0.20f, 0.34f),
+        fogStart = 85f,
+        fogEnd = 360f,
+        lightX = -0.68f, lightY = 0.42f, lightZ = -0.58f,
+        ground = RGB(0.14f, 0.19f, 0.20f),
+        shoulderA = RGB(0.17f, 0.23f, 0.24f),
+        shoulderB = RGB(0.15f, 0.20f, 0.22f),
+        mountainA = RGB(0.20f, 0.18f, 0.28f),
+        mountainB = RGB(0.32f, 0.22f, 0.30f),
+        foliageA = RGB(0.10f, 0.22f, 0.18f),
+        foliageB = RGB(0.13f, 0.26f, 0.21f),
+        straightCurbA = RGB(0.99f, 0.42f, 0.12f),
+        straightCurbB = RGB(0.24f, 0.28f, 0.34f),
+        cornerCurbA = RGB(0.98f, 0.24f, 0.26f),
+        cornerCurbB = RGB(0.92f, 0.84f, 0.74f),
+        pylonLamp = RGB(1.00f, 0.72f, 0.26f),
+        gantryAccent = RGB(1.00f, 0.45f, 0.14f)
+    )
+}
+
 enum class TrackId(
     val id: Int,
     val displayName: String,
@@ -28,31 +134,34 @@ enum class TrackId(
     val rewardFirst: Int,
     val rewardSecond: Int,
     val rewardThird: Int,
-    val rewardFourth: Int
+    val rewardFourth: Int,
+    val defaultBiome: TrackBiome
 ) {
     SUNLINE_OVAL(
         id = 0,
         displayName = "Sunline Sweeper",
-        subtitle = "Wide high-speed oval circuit with gentle banking rise",
+        subtitle = "Flowing high-speed grand circuit with sweeping curves and chicane",
         laps = 3,
         unlockCost = 0,
-        roadHalfWidth = 8.5f,
+        roadHalfWidth = 8.6f,
         rewardFirst = 450,
         rewardSecond = 300,
         rewardThird = 200,
-        rewardFourth = 120
+        rewardFourth = 120,
+        defaultBiome = TrackBiome.SUNLIT
     ),
     RIDGE_SWITCHBACK(
         id = 1,
         displayName = "Ridge Switchback",
-        subtitle = "Technical twisty circuit with elevation climbs and drops",
+        subtitle = "Mountain pass climb with cresting hairpin and downhill esses",
         laps = 3,
         unlockCost = 500,
-        roadHalfWidth = 7.4f,
+        roadHalfWidth = 7.6f,
         rewardFirst = 750,
         rewardSecond = 500,
         rewardThird = 340,
-        rewardFourth = 200
+        rewardFourth = 200,
+        defaultBiome = TrackBiome.ALPINE
     );
 
     fun rewardForPlace(place: Int): Int = when (place) {
@@ -201,6 +310,7 @@ data class CarRenderState(
 data class RenderSnapshot(
     val mode: RenderMode = RenderMode.MENU_ORBIT,
     val trackId: TrackId = TrackId.SUNLINE_OVAL,
+    val biome: TrackBiome = TrackBiome.SUNLIT,
     val cars: List<CarRenderState> = emptyList(),
     val focusCarId: Int = 0,
     val garageYawDeg: Float = 28f,

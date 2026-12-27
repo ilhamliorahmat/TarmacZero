@@ -16,33 +16,37 @@ object TrackGenerator {
 
     private fun controlPointsFor(trackId: TrackId): List<Vec3> = when (trackId) {
         TrackId.SUNLINE_OVAL -> listOf(
-            // Wide high-speed sweeper oval with gentle hill on back straight
-            Vec3(0f, 0f, 0f),
-            Vec3(0f, 0f, 65f),
-            Vec3(18f, 0.4f, 120f),
-            Vec3(68f, 1.5f, 145f),
-            Vec3(122f, 2.2f, 120f),
-            Vec3(145f, 2.6f, 62f),
-            Vec3(140f, 1.8f, -10f),
-            Vec3(112f, 0.6f, -68f),
-            Vec3(60f, 0.0f, -92f),
-            Vec3(14f, 0.0f, -64f)
+            // Flowing high-speed grand circuit: straight launch, sweeping double-apex, S-chicane, rolling rise
+            Vec3(0f, 0.0f, 0f),
+            Vec3(0f, 0.0f, 62f),
+            Vec3(4f, 0.6f, 128f),
+            Vec3(44f, 2.0f, 178f),
+            Vec3(112f, 3.8f, 192f),
+            Vec3(182f, 5.6f, 166f),
+            Vec3(222f, 6.8f, 108f),
+            Vec3(202f, 5.2f, 46f),
+            Vec3(154f, 3.6f, 22f),
+            Vec3(164f, 2.8f, -42f),
+            Vec3(124f, 1.4f, -98f),
+            Vec3(56f, 0.4f, -108f),
+            Vec3(10f, 0.0f, -64f)
         )
         TrackId.RIDGE_SWITCHBACK -> listOf(
-            // Technical twisty circuit with elevation climb, crest, and switchback descent
-            Vec3(0f, 0f, 0f),
-            Vec3(0f, 0.5f, 52f),
-            Vec3(26f, 3.0f, 92f),
-            Vec3(72f, 6.2f, 88f),
-            Vec3(98f, 8.8f, 124f),
-            Vec3(146f, 10.2f, 128f),
-            Vec3(172f, 8.4f, 80f),
-            Vec3(138f, 5.4f, 44f),
-            Vec3(162f, 3.8f, -4f),
-            Vec3(126f, 2.0f, -48f),
-            Vec3(72f, 1.0f, -34f),
-            Vec3(40f, 0.2f, -72f),
-            Vec3(2f, 0.0f, -54f)
+            // Technical mountain pass: sustained climb to 17.4m summit, crest hairpin, downhill esses, final bend
+            Vec3(0f, 0.0f, 0f),
+            Vec3(0f, 0.0f, 56f),
+            Vec3(18f, 2.0f, 114f),
+            Vec3(70f, 5.6f, 146f),
+            Vec3(136f, 9.4f, 140f),
+            Vec3(194f, 13.8f, 174f),
+            Vec3(250f, 17.4f, 146f),
+            Vec3(258f, 16.0f, 82f),
+            Vec3(206f, 12.2f, 46f),
+            Vec3(218f, 9.0f, -18f),
+            Vec3(174f, 5.8f, -76f),
+            Vec3(112f, 3.8f, -58f),
+            Vec3(68f, 1.8f, -108f),
+            Vec3(10f, 0.2f, -74f)
         )
     }
 
