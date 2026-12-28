@@ -26,9 +26,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +45,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.game.assets.AssetSettings
+import com.example.game.assets.AssetSyncState
+import com.example.game.assets.AudioSettings
+import com.example.game.assets.InstalledAssetPack
 import com.example.game.model.ControlSettings
 import com.example.game.model.GraphicsSettings
 import com.example.game.model.InputMode
@@ -63,6 +72,7 @@ private enum class SettingsTab(val label: String) {
     GENERAL("General"),
     GRAPHICS("Graphics"),
     CONTROLS("Controls"),
+    ASSETS("Assets"),
     DEV("Dev")
 }
 
@@ -81,13 +91,26 @@ fun SettingsScreen(
     onRecalibrateSensor: () -> Unit,
     onSetShowTelemetryOverlay: (Boolean) -> Unit,
     onStartSandbox: (TrackBiome) -> Unit,
+    onSetDevCredits: (Int) -> Unit = {},
     onLockDevMode: () -> Unit,
-    onResetCareerProgress: () -> Unit
+    onResetCareerProgress: () -> Unit,
+    installedPacks: List<InstalledAssetPack> = emptyList(),
+    assetSyncState: AssetSyncState = AssetSyncState.Idle,
+    onUpdateAudioSettings: (AudioSettings) -> Unit = {},
+    onUpdateAssetSettings: (AssetSettings) -> Unit = {},
+    onSyncAssetsRemote: (String, String) -> Unit = { _, _ -> },
+    onImportAssetZip: () -> Unit = {},
+    onTogglePackEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onDeletePack: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     val tabs = remember(profile.devModeUnlocked) {
-        if (profile.devModeUnlocked) SettingsTab.entries else listOf(SettingsTab.GENERAL, SettingsTab.GRAPHICS, SettingsTab.CONTROLS)
+        if (profile.devModeUnlocked) {
+            SettingsTab.entries
+        } else {
+            listOf(SettingsTab.GENERAL, SettingsTab.GRAPHICS, SettingsTab.CONTROLS, SettingsTab.ASSETS)
+        }
     }
     var activeTab by remember { mutableStateOf(SettingsTab.GENERAL) }
     if (!tabs.contains(activeTab)) activeTab = SettingsTab.GENERAL
@@ -148,6 +171,7 @@ fun SettingsScreen(
                         inputMode = inputMode,
                         gamepadName = gamepadName,
                         onUpdateDriverName = onUpdateDriverName,
+                        onUpdateAudioSettings = onUpdateAudioSettings,
                         onRescanGamepad = onRescanGamepad,
                         onRequestReset = { showResetDialog = true }
                     )
@@ -164,10 +188,29 @@ fun SettingsScreen(
                         onRescanGamepad = onRescanGamepad,
                         onRecalibrateSensor = onRecalibrateSensor
                     )
+                    SettingsTab.ASSETS -> SettingsAssetsTab(
+                        assetSettings = profile.assetSettings,
+                        installedPacks = installedPacks,
+                        syncState = assetSyncState,
+                        onSaveUrls = { primary, mirror ->
+                            onUpdateAssetSettings(
+                                profile.assetSettings.copy(
+                                    primaryManifestUrl = primary,
+                                    mirrorManifestUrl = mirror
+                                )
+                            )
+                        },
+                        onSyncRemote = onSyncAssetsRemote,
+                        onImportLocalZip = onImportAssetZip,
+                        onTogglePackEnabled = onTogglePackEnabled,
+                        onDeletePack = onDeletePack
+                    )
                     SettingsTab.DEV -> SettingsDevTab(
                         telemetry = telemetry,
+                        currentCredits = profile.credits,
                         showTelemetryOverlay = profile.showTelemetryOverlay,
                         onSetShowTelemetryOverlay = onSetShowTelemetryOverlay,
+                        onSetDevCredits = onSetDevCredits,
                         onStartSandbox = onStartSandbox,
                         onLockDevMode = {
                             onLockDevMode()
@@ -203,12 +246,15 @@ private fun SettingsGeneralTab(
     inputMode: InputMode,
     gamepadName: String?,
     onUpdateDriverName: (String) -> Unit,
+    onUpdateAudioSettings: (AudioSettings) -> Unit,
     onRescanGamepad: () -> Boolean,
     onRequestReset: () -> Unit
 ) {
     var nameInput by remember(profile.driverName) { mutableStateOf(profile.driverName) }
     var nameSavedMessage by remember { mutableStateOf<String?>(null) }
     var scanStatus by remember { mutableStateOf<String?>(null) }
+    var masterVol by remember(profile.audioSettings.masterVolume) { mutableFloatStateOf(profile.audioSettings.masterVolume) }
+    var sfxVol by remember(profile.audioSettings.sfxVolume) { mutableFloatStateOf(profile.audioSettings.sfxVolume) }
     val slantBtn = rememberSlantShape(6.dp)
 
     Row(
@@ -368,6 +414,78 @@ private fun SettingsGeneralTab(
                         color = SlateMuted
                     )
                 }
+
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(TarmacBorder))
+
+                Text(
+                    text = "AUDIO (OPTIONAL PACK)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(text = "Mute Audio", style = MaterialTheme.typography.labelLarge, color = AsphaltWhite)
+                        Text(
+                            text = "Plays silently until an audio pack is installed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMuted
+                        )
+                    }
+                    Switch(
+                        checked = profile.audioSettings.muted,
+                        onCheckedChange = {
+                            onUpdateAudioSettings(profile.audioSettings.copy(muted = it))
+                        },
+                        modifier = Modifier.testTag("settings_audio_mute_switch"),
+                        colors = SwitchDefaults.colors(checkedTrackColor = FlameOrange)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("MASTER VOLUME", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                    Text("${(masterVol * 100f).toInt()}%", style = MaterialTheme.typography.labelMedium, color = FlameOrange)
+                }
+                Slider(
+                    value = masterVol,
+                    onValueChange = { masterVol = it },
+                    onValueChangeFinished = {
+                        onUpdateAudioSettings(profile.audioSettings.copy(masterVolume = masterVol))
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_audio_master_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = FlameOrange,
+                        activeTrackColor = FlameOrange,
+                        inactiveTrackColor = TarmacSurfaceHigh
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("SFX VOLUME", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                    Text("${(sfxVol * 100f).toInt()}%", style = MaterialTheme.typography.labelMedium, color = FlameOrange)
+                }
+                Slider(
+                    value = sfxVol,
+                    onValueChange = { sfxVol = it },
+                    onValueChangeFinished = {
+                        onUpdateAudioSettings(profile.audioSettings.copy(sfxVolume = sfxVol))
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_audio_sfx_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = FlameOrange,
+                        activeTrackColor = FlameOrange,
+                        inactiveTrackColor = TarmacSurfaceHigh
+                    )
+                )
             }
         }
     }

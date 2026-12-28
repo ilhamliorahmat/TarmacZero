@@ -1,0 +1,91 @@
+name: Publish Modular Asset Packs
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'asset_packs_src/**'
+      - 'scripts/build_asset_pack.py'
+      - 'scripts/ftps_upload.py'
+      - '.github/workflows/publish-assets.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-assets
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build & Publish Asset Packs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build asset archives and manifests
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          FTPS_SECRET: ${{ secrets.FTPS_SECRET }}
+        run: |
+          python3 <<'EOF'
+          import json, os, subprocess, sys
+
+          repo = os.environ["GITHUB_REPO"]
+          gh_base = f"https://github.com/{repo}/releases/download/assets-latest"
+
+          mirror_base = ""
+          raw_secret = os.environ.get("FTPS_SECRET", "").strip()
+          if raw_secret:
+              cfg = json.loads(raw_secret)
+              mirror_base = str(cfg.get("public_base_url", "")).strip().rstrip("/")
+              if mirror_base and not mirror_base.startswith("https://"):
+                  raise RuntimeError("public_base_url in FTPS_SECRET must start with https://")
+
+          cmd = [
+              sys.executable,
+              "scripts/build_asset_pack.py",
+              "--src", "asset_packs_src",
+              "--out", "dist-assets",
+              "--base-url", gh_base,
+              "--manifest-name", "manifest.json",
+              "--max-part-bytes", "9000000",
+          ]
+          if mirror_base:
+              cmd.extend(["--mirror-base-url", mirror_base, "--mirror-manifest-name", "manifest-mirror.json"])
+          subprocess.check_call(cmd)
+          EOF
+
+      - name: Publish to GitHub Release (assets-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="assets-latest"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "TarmacZero Modular Asset Packs" --notes "Automated modular CC0 asset packs for TarmacZero." --latest=false
+          fi
+          UPLOAD_FILES=(dist-assets/manifest.json)
+          shopt -s nullglob
+          for z in dist-assets/*.zip; do
+            UPLOAD_FILES+=("$z")
+          done
+          gh release upload "$TAG" "${UPLOAD_FILES[@]}" --clobber
+
+      - name: Mirror asset packs to InfinityFree via FTPS
+        env:
+          FTPS_SECRET: ${{ secrets.FTPS_SECRET }}
+        run: |
+          if [ -z "${FTPS_SECRET:-}" ]; then
+            echo "FTPS_SECRET not configured; skipping InfinityFree mirror upload."
+            exit 0
+          fi
+          python3 scripts/ftps_upload.py --mode assets --local-dir dist-assets --manifest-name manifest-mirror.json

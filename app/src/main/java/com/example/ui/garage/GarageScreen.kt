@@ -1,13 +1,14 @@
 package com.example.ui.garage
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -26,23 +28,30 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.game.model.CarPalettes
+import com.example.game.model.CarCatalog
+import com.example.game.model.CarClass
+import com.example.game.model.CarUpgradeType
 import com.example.game.model.PlayerProfile
-import com.example.game.model.UpgradeType
-import com.example.game.physics.VehicleTuning
-import com.example.ui.components.ColorSwatchChip
 import com.example.ui.components.ScreenTopHeader
-import com.example.ui.components.SegmentedLevelBar
+import com.example.ui.components.TarmacConfirmDialog
 import com.example.ui.components.TarmacPanel
 import com.example.ui.components.rememberSlantShape
+import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AsphaltWhite
 import com.example.ui.theme.FlameOrange
 import com.example.ui.theme.GlassDark
@@ -52,19 +61,47 @@ import com.example.ui.theme.TarmacBorder
 import com.example.ui.theme.TarmacDeep
 import com.example.ui.theme.TarmacSurfaceHigh
 
-@OptIn(ExperimentalLayoutApi::class)
+private enum class GarageLeftTab(val label: String) {
+    CARS("Cars"),
+    VISUAL("Visual")
+}
+
 @Composable
 fun GarageScreen(
     profile: PlayerProfile,
+    previewCarId: String,
+    loadedPackCarIds: Set<String>,
     onBack: () -> Unit,
     onDragCar: (Float) -> Unit,
     onDragCarEnd: () -> Unit,
+    onPreviewCar: (String) -> Unit,
+    onPurchaseCar: (String) -> Unit,
+    onEquipCar: (String) -> Unit,
     onSelectColors: (bodyArgb: Int, accentArgb: Int) -> Unit,
-    onPurchaseUpgrade: (UpgradeType) -> Unit
+    onSetCarTint: (carId: String, tintArgb: Int?) -> Unit,
+    onPurchaseUpgrade: (carId: String, CarUpgradeType) -> Unit,
+    onDowngradeUpgrade: (carId: String, CarUpgradeType) -> Unit
 ) {
     BackHandler(onBack = onBack)
 
-    val currentTuning = remember(profile.upgrades) { VehicleTuning.fromUpgrades(profile.upgrades) }
+    var leftTab by remember { mutableStateOf(GarageLeftTab.CARS) }
+    var selectedClass by remember { mutableStateOf(CarCatalog.getById(previewCarId).baseClass) }
+    var pendingDowngrade by remember { mutableStateOf<CarUpgradeType?>(null) }
+
+    LaunchedEffect(previewCarId) {
+        val spec = CarCatalog.getById(previewCarId)
+        if (!spec.isReserved && !selectedClass.comingSoon && selectedClass != spec.baseClass) {
+            selectedClass = spec.baseClass
+        }
+    }
+
+    val previewSpec = CarCatalog.getById(previewCarId)
+    val isOwned = profile.isCarUnlocked(previewSpec.id)
+    val isEquipped = profile.activeCarSpec.id == previewSpec.id
+    val upgrades = profile.upgradesFor(previewSpec.id)
+    val currentTp = profile.tpFor(previewSpec.id)
+    val currentClass = CarCatalog.classForTp(currentTp)
+    val needsPack = !previewSpec.isProceduralStarter && !loadedPackCarIds.contains(previewSpec.id)
     val slantBtn = rememberSlantShape(6.dp)
 
     Box(
@@ -77,13 +114,13 @@ fun GarageScreen(
                 )
             )
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         // Center transparent drag zone giving the spinning 3D car open breathing room
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 210.dp, vertical = 52.dp)
+                .padding(horizontal = 248.dp, vertical = 52.dp)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragEnd = onDragCarEnd,
@@ -95,22 +132,41 @@ fun GarageScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .background(GlassDark)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = "DRAG OR R-STICK TO ROTATE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AsphaltWhite.copy(alpha = 0.8f)
-                )
-                Spacer(Modifier.height(3.dp))
-                Box(
+                if (needsPack) {
+                    Box(
+                        modifier = Modifier
+                            .background(GlassDark)
+                            .border(1.dp, AmberGold.copy(alpha = 0.7f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Install Cars pack in Settings -> Assets for 3D model",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberGold
+                        )
+                    }
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .width(120.dp)
-                        .height(2.dp)
-                        .background(FlameOrange)
-                )
+                        .background(GlassDark)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "DRAG OR R-STICK TO ROTATE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AsphaltWhite.copy(alpha = 0.8f)
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(120.dp)
+                            .height(2.dp)
+                            .background(FlameOrange)
+                    )
+                }
             }
         }
 
@@ -122,7 +178,7 @@ fun GarageScreen(
                 backTestTag = "garage_back_button"
             )
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier
@@ -130,63 +186,7 @@ fun GarageScreen(
                     .weight(1f),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Left floating blade: Paint & Accent swatches only (driver settings moved to Settings)
-                TarmacPanel(
-                    modifier = Modifier
-                        .width(218.dp)
-                        .fillMaxHeight(),
-                    cut = 10.dp
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "BODY PAINT",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SlateMuted
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CarPalettes.bodyColors.forEachIndexed { idx, paint ->
-                                ColorSwatchChip(
-                                    colorArgb = paint.argb,
-                                    selected = paint.argb == profile.bodyColorArgb,
-                                    contentDescription = "Body paint ${paint.name}",
-                                    testTag = "garage_body_color_$idx",
-                                    onClick = { onSelectColors(paint.argb, profile.accentColorArgb) }
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "STRIPE ACCENT",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SlateMuted
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CarPalettes.accentColors.forEachIndexed { idx, paint ->
-                                ColorSwatchChip(
-                                    colorArgb = paint.argb,
-                                    selected = paint.argb == profile.accentColorArgb,
-                                    contentDescription = "Stripe accent ${paint.name}",
-                                    testTag = "garage_accent_color_$idx",
-                                    onClick = { onSelectColors(profile.bodyColorArgb, paint.argb) }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Right floating blade: Performance upgrades with real VehicleTuning delta previews
+                // Left floating blade: Cars | Visual tabs
                 TarmacPanel(
                     modifier = Modifier
                         .width(248.dp)
@@ -196,114 +196,242 @@ fun GarageScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp),
+                            .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GarageLeftTab.entries.forEach { tab ->
+                                val selected = leftTab == tab
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(slantBtn)
+                                        .background(if (selected) FlameOrange else TarmacSurfaceHigh)
+                                        .border(1.dp, if (selected) FlameOrange else TarmacBorder, slantBtn)
+                                        .clickable { leftTab = tab }
+                                        .testTag("garage_tab_${tab.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tab.label.uppercase(),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) TarmacDeep else AsphaltWhite
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            when (leftTab) {
+                                GarageLeftTab.CARS -> GarageCarsTabContent(
+                                    profile = profile,
+                                    selectedClass = selectedClass,
+                                    previewCarId = previewCarId,
+                                    loadedPackCarIds = loadedPackCarIds,
+                                    onSelectClass = { selectedClass = it },
+                                    onPreviewCar = onPreviewCar
+                                )
+                                GarageLeftTab.VISUAL -> GarageVisualTabContent(
+                                    profile = profile,
+                                    previewCar = previewSpec,
+                                    onSelectColors = onSelectColors,
+                                    onSetCarTint = onSetCarTint
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Right floating blade: Car specs, Buy/Equip CTA, and per-car truncated upgrades
+                TarmacPanel(
+                    modifier = Modifier
+                        .width(268.dp)
+                        .fillMaxHeight(),
+                    cut = 10.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(brandLogoResForCar(previewSpec.id)),
+                                contentDescription = "${previewSpec.displayName} logo",
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = previewSpec.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = AsphaltWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = previewSpec.character,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TunePointsPill(tp = currentTp, carClass = currentClass)
+                            Text(
+                                text = "MAX ${previewSpec.maxTp} TP",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted
+                            )
+                        }
+
+                        when {
+                            isEquipped -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(slantBtn)
+                                        .background(RacingGreen.copy(alpha = 0.16f))
+                                        .border(1.dp, RacingGreen, slantBtn),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "EQUIPPED FOR RACE",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = RacingGreen
+                                    )
+                                }
+                            }
+                            isOwned -> {
+                                Button(
+                                    onClick = { onEquipCar(previewSpec.id) },
+                                    shape = slantBtn,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("garage_equip_car_button"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = FlameOrange,
+                                        contentColor = TarmacDeep
+                                    )
+                                ) {
+                                    Text("EQUIP CAR", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            previewSpec.isDevUnlockOnly -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(slantBtn)
+                                        .background(TarmacSurfaceHigh.copy(alpha = 0.55f))
+                                        .border(1.dp, TarmacBorder, slantBtn),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "CAREER UNLOCK (COMING SOON)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateMuted
+                                    )
+                                }
+                            }
+                            else -> {
+                                val canAfford = profile.credits >= previewSpec.priceCredits
+                                Button(
+                                    onClick = { onPurchaseCar(previewSpec.id) },
+                                    enabled = canAfford,
+                                    shape = slantBtn,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("garage_buy_car_button"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AmberGold,
+                                        contentColor = TarmacDeep,
+                                        disabledContainerColor = TarmacSurfaceHigh,
+                                        disabledContentColor = SlateMuted
+                                    )
+                                ) {
+                                    Text(
+                                        text = "BUY (${previewSpec.priceCredits} CR)",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!isOwned && !previewSpec.isDevUnlockOnly) {
+                            Text(
+                                text = "Purchase car to unlock upgrades.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted
+                            )
+                        }
+
                         Text(
-                            text = "PERFORMANCE UPGRADES",
+                            text = "TUNING (L0 TO L5)",
                             style = MaterialTheme.typography.labelSmall,
                             color = SlateMuted
                         )
 
-                        UpgradeType.entries.forEach { type ->
-                            val lv = profile.upgrades.levelOf(type)
-                            val cost = type.costForNextLevel(lv)
-                            val isMax = lv >= type.maxLevel
-                            val canBuy = !isMax && profile.credits >= cost
-                            val nextTuning = remember(profile.upgrades, type, lv) {
-                                if (isMax) currentTuning else VehicleTuning.fromUpgrades(
-                                    profile.upgrades.withLevel(type, lv + 1)
-                                )
-                            }
-                            val deltaLabel = when (type) {
-                                UpgradeType.ENGINE -> if (isMax) {
-                                    "${(currentTuning.maxForwardSpeedMps * 3.6f).toInt()} KM/H (MAX)"
-                                } else {
-                                    "${(currentTuning.maxForwardSpeedMps * 3.6f).toInt()} -> ${(nextTuning.maxForwardSpeedMps * 3.6f).toInt()} KM/H"
-                                }
-                                UpgradeType.TIRES -> if (isMax) {
-                                    String.format("%.1f Grip (MAX)", currentTuning.lateralGrip)
-                                } else {
-                                    String.format("%.1f -> %.1f Grip", currentTuning.lateralGrip, nextTuning.lateralGrip)
-                                }
-                                UpgradeType.TURBO -> if (isMax) {
-                                    String.format("%.1f m/s2 (MAX)", currentTuning.accelerationMps2)
-                                } else {
-                                    String.format("%.1f -> %.1f m/s2", currentTuning.accelerationMps2, nextTuning.accelerationMps2)
-                                }
-                                UpgradeType.BRAKES -> if (isMax) {
-                                    String.format("%.1f Decel (MAX)", currentTuning.brakeDecelMps2)
-                                } else {
-                                    String.format("%.1f -> %.1f Decel", currentTuning.brakeDecelMps2, nextTuning.brakeDecelMps2)
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(TarmacSurfaceHigh.copy(alpha = 0.56f))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .height(68.dp)
-                                        .background(if (canBuy) FlameOrange else TarmacBorder)
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column {
-                                            Text(
-                                                text = "${type.label.uppercase()} L$lv",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = AsphaltWhite
-                                            )
-                                            Text(
-                                                text = deltaLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isMax) SlateMuted else RacingGreen
-                                            )
-                                        }
-                                        Button(
-                                            onClick = { onPurchaseUpgrade(type) },
-                                            enabled = canBuy,
-                                            shape = slantBtn,
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .testTag("garage_upgrade_${type.name.lowercase()}"),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = if (isMax) TarmacSurfaceHigh else FlameOrange,
-                                                contentColor = if (isMax) SlateMuted else TarmacDeep,
-                                                disabledContainerColor = TarmacSurfaceHigh,
-                                                disabledContentColor = SlateMuted
-                                            )
-                                        ) {
-                                            Text(
-                                                text = if (isMax) "MAX" else "$cost",
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                    }
-                                    SegmentedLevelBar(
-                                        level = lv,
-                                        maxLevel = type.maxLevel,
-                                        previewNext = !isMax
-                                    )
-                                }
-                            }
+                        CarUpgradeType.entries.forEach { type ->
+                            GarageUpgradeRow(
+                                carSpec = previewSpec,
+                                upgrades = upgrades,
+                                type = type,
+                                isCarOwned = isOwned,
+                                playerCredits = profile.credits,
+                                onBuy = { onPurchaseUpgrade(previewSpec.id, type) },
+                                onRequestSell = { pendingDowngrade = type }
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingDowngrade?.let { type ->
+        val lv = upgrades.levelOf(type)
+        val refund = CarCatalog.downgradeRefund(previewSpec, lv)
+        val nextUpgrades = upgrades.withLevel(type, (lv - 1).coerceAtLeast(0))
+        val tpDrop = currentTp - CarCatalog.computeTp(previewSpec, nextUpgrades)
+        TarmacConfirmDialog(
+            title = "Sell ${type.label} L$lv?",
+            body = "Downgrade ${previewSpec.displayName} ${type.label} to L${lv - 1}. " +
+                "TP changes by -$tpDrop TP. You receive $refund CR (25% refund). " +
+                "Re-upgrading later requires paying full price again.",
+            confirmText = "Sell (+$refund CR)",
+            dismissText = "Cancel",
+            destructive = true,
+            confirmTestTag = "garage_sell_confirm_button",
+            dismissTestTag = "garage_sell_cancel_button",
+            onConfirm = {
+                pendingDowngrade = null
+                onDowngradeUpgrade(previewSpec.id, type)
+            },
+            onDismiss = { pendingDowngrade = null }
+        )
     }
 }

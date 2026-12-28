@@ -1,6 +1,12 @@
 package com.example.game.render
 
+import android.graphics.BitmapFactory
 import android.opengl.GLES30
+import android.opengl.GLUtils
+import com.example.game.assets.AssetSlot
+import com.example.game.assets.CpuMeshData
+import com.example.game.assets.LoadedAssetSnapshot
+import com.example.game.model.CarWheelAnchor
 import com.example.game.model.TrackBiome
 import com.example.game.track.TrackDefinition
 import com.example.game.track.Vec3
@@ -41,9 +47,12 @@ class GlMesh(data: FloatArray) {
         // Normal (3)
         GLES30.glEnableVertexAttribArray(1)
         GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, strideBytes, 3 * 4)
+        // UV (2)
+        GLES30.glEnableVertexAttribArray(3)
+        GLES30.glVertexAttribPointer(3, 2, GLES30.GL_FLOAT, false, strideBytes, 6 * 4)
         // Color (4)
         GLES30.glEnableVertexAttribArray(2)
-        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, strideBytes, 6 * 4)
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, strideBytes, 8 * 4)
 
         GLES30.glBindVertexArray(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
@@ -68,9 +77,144 @@ class GlMesh(data: FloatArray) {
     }
 
     companion object {
-        const val FLOATS_PER_VERTEX = 10 // x, y, z, nx, ny, nz, r, g, b, a
+        const val FLOATS_PER_VERTEX = 12 // x, y, z, nx, ny, nz, u, v, r, g, b, a
     }
 }
+
+class GlTexture2D private constructor(val textureId: Int) {
+    fun bind(unit: Int = 0) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
+    }
+
+    fun release() {
+        if (textureId != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(textureId), 0)
+        }
+    }
+
+    companion object {
+        fun fromEncodedBytes(bytes: ByteArray, repeat: Boolean): GlTexture2D? {
+            if (bytes.isEmpty()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            if (maxDim <= 0) return null
+            var sampleSize = 1
+            while (maxDim / sampleSize > 1024) sampleSize *= 2
+
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            val ids = IntArray(1)
+            GLES30.glGenTextures(1, ids, 0)
+            val texId = ids[0]
+            if (texId == 0) {
+                bitmap.recycle()
+                return null
+            }
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+            val wrap = if (repeat) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            bitmap.recycle()
+            return GlTexture2D(texId)
+        }
+    }
+}
+
+class GpuImportedMesh(
+    val mesh: GlMesh,
+    val texture: GlTexture2D?,
+    val roughness: Float,
+    val metallic: Float
+) {
+    fun release() {
+        mesh.release()
+        texture?.release()
+    }
+}
+
+class ImportedAssetGpuSet(
+    val revision: Int,
+    val meshes: Map<AssetSlot, GpuImportedMesh>,
+    val textures: Map<AssetSlot, GlTexture2D>,
+    val carMeshesById: Map<String, GpuImportedMesh> = emptyMap(),
+    val wheelMeshesById: Map<String, GpuImportedMesh> = emptyMap(),
+    val wheelAnchorsById: Map<String, List<CarWheelAnchor>> = emptyMap()
+) {
+    fun release() {
+        meshes.values.forEach { it.release() }
+        textures.values.forEach { it.release() }
+        carMeshesById.values.forEach { it.release() }
+        wheelMeshesById.values.forEach { it.release() }
+    }
+
+    companion object {
+        fun upload(snapshot: LoadedAssetSnapshot): ImportedAssetGpuSet {
+            val gpuMeshes = LinkedHashMap<AssetSlot, GpuImportedMesh>()
+            for ((slot, cpu) in snapshot.meshes) {
+                if (cpu.vertexCount <= 0) continue
+                val tex = cpu.baseColorPngOrJpg?.let { GlTexture2D.fromEncodedBytes(it, repeat = false) }
+                gpuMeshes[slot] = GpuImportedMesh(
+                    mesh = GlMesh(cpu.vertices),
+                    texture = tex,
+                    roughness = cpu.roughness,
+                    metallic = cpu.metallic
+                )
+            }
+            val gpuTextures = LinkedHashMap<AssetSlot, GlTexture2D>()
+            for ((slot, bytes) in snapshot.textures) {
+                GlTexture2D.fromEncodedBytes(bytes, repeat = true)?.let {
+                    gpuTextures[slot] = it
+                }
+            }
+            val gpuCars = LinkedHashMap<String, GpuImportedMesh>()
+            for ((carId, cpu) in snapshot.carMeshesById) {
+                if (cpu.vertexCount <= 0) continue
+                val tex = cpu.baseColorPngOrJpg?.let { GlTexture2D.fromEncodedBytes(it, repeat = false) }
+                gpuCars[carId] = GpuImportedMesh(
+                    mesh = GlMesh(cpu.vertices),
+                    texture = tex,
+                    roughness = cpu.roughness,
+                    metallic = cpu.metallic
+                )
+            }
+            val gpuWheels = LinkedHashMap<String, GpuImportedMesh>()
+            for ((carId, cpu) in snapshot.wheelMeshesById) {
+                if (cpu.vertexCount <= 0) continue
+                val tex = cpu.baseColorPngOrJpg?.let { GlTexture2D.fromEncodedBytes(it, repeat = false) }
+                gpuWheels[carId] = GpuImportedMesh(
+                    mesh = GlMesh(cpu.vertices),
+                    texture = tex,
+                    roughness = cpu.roughness,
+                    metallic = cpu.metallic
+                )
+            }
+            return ImportedAssetGpuSet(
+                revision = snapshot.revision,
+                meshes = gpuMeshes,
+                textures = gpuTextures,
+                carMeshesById = gpuCars,
+                wheelMeshesById = gpuWheels,
+                wheelAnchorsById = snapshot.wheelAnchorsById
+            )
+        }
+    }
+}
+
+data class PropAnchor(
+    val slot: AssetSlot,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val yawDeg: Float,
+    val scale: Float
+)
 
 class MeshBuilder(initialCapacityFloats: Int = 4096) {
     private var buffer = FloatArray(initialCapacityFloats)
@@ -84,14 +228,21 @@ class MeshBuilder(initialCapacityFloats: Int = 4096) {
         }
     }
 
-    fun addVertex(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, r: Float, g: Float, b: Float, a: Float = 1f) {
-        ensure(10)
+    fun addVertex(
+        x: Float, y: Float, z: Float,
+        nx: Float, ny: Float, nz: Float,
+        r: Float, g: Float, b: Float, a: Float = 1f,
+        u: Float = 0f, v: Float = 0f
+    ) {
+        ensure(12)
         buffer[size++] = x
         buffer[size++] = y
         buffer[size++] = z
         buffer[size++] = nx
         buffer[size++] = ny
         buffer[size++] = nz
+        buffer[size++] = u
+        buffer[size++] = v
         buffer[size++] = r
         buffer[size++] = g
         buffer[size++] = b
@@ -105,6 +256,25 @@ class MeshBuilder(initialCapacityFloats: Int = 4096) {
         addVertex(v0.x, v0.y, v0.z, n.x, n.y, n.z, r, g, b, a)
         addVertex(v1.x, v1.y, v1.z, n.x, n.y, n.z, r, g, b, a)
         addVertex(v2.x, v2.y, v2.z, n.x, n.y, n.z, r, g, b, a)
+    }
+
+    fun addQuadUv(
+        a: Vec3, b: Vec3, c: Vec3, d: Vec3,
+        ua: Float, va: Float,
+        ub: Float, vb: Float,
+        uc: Float, vc: Float,
+        ud: Float, vd: Float,
+        r: Float, g: Float, bl: Float, al: Float = 1f
+    ) {
+        val e1 = b - a
+        val e2 = c - a
+        val n = e1.cross(e2).normalized()
+        addVertex(a.x, a.y, a.z, n.x, n.y, n.z, r, g, bl, al, ua, va)
+        addVertex(b.x, b.y, b.z, n.x, n.y, n.z, r, g, bl, al, ub, vb)
+        addVertex(c.x, c.y, c.z, n.x, n.y, n.z, r, g, bl, al, uc, vc)
+        addVertex(a.x, a.y, a.z, n.x, n.y, n.z, r, g, bl, al, ua, va)
+        addVertex(c.x, c.y, c.z, n.x, n.y, n.z, r, g, bl, al, uc, vc)
+        addVertex(d.x, d.y, d.z, n.x, n.y, n.z, r, g, bl, al, ud, vd)
     }
 
     fun addQuad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, r: Float, g: Float, bl: Float, al: Float = 1f) {
@@ -250,12 +420,25 @@ class CarMeshSet(
 
 class TrackMeshBundle(
     val mainMesh: GlMesh,
+    val roadMesh: GlMesh,
+    val groundMesh: GlMesh,
     val horizonRingMesh: GlMesh,
+    val treeFallbackMesh: GlMesh,
+    val rockFallbackMesh: GlMesh,
+    val pylonFallbackMesh: GlMesh,
+    val grandstandFallbackMesh: GlMesh,
+    val propAnchors: List<PropAnchor>,
     val recommendedFarClip: Float
 ) {
     fun release() {
         mainMesh.release()
+        roadMesh.release()
+        groundMesh.release()
         horizonRingMesh.release()
+        treeFallbackMesh.release()
+        rockFallbackMesh.release()
+        pylonFallbackMesh.release()
+        grandstandFallbackMesh.release()
     }
 }
 
@@ -391,6 +574,9 @@ object ProceduralGeometryFactory {
 
     fun buildTrackMesh(track: TrackDefinition, biome: TrackBiome = track.trackId.defaultBiome): TrackMeshBundle {
         val mb = MeshBuilder(32768)
+        val roadMb = MeshBuilder(16384)
+        val groundMb = MeshBuilder(128)
+        val propAnchors = mutableListOf<PropAnchor>()
         val n = track.sampleCount
         val rw = track.roadHalfWidth
         val curbW = 0.85f
@@ -405,6 +591,7 @@ object ProceduralGeometryFactory {
         val isCanyon = biome == TrackBiome.CANYON
         val isAlpine = biome == TrackBiome.ALPINE
         val isTwilight = biome == TrackBiome.TWILIGHT
+        var roadV = 0f
 
         for (i in 0 until n) {
             val s0 = track.sampleAt(i)
@@ -415,9 +602,19 @@ object ProceduralGeometryFactory {
             val p1L = s1.position - s1.right * rw
             val p1R = s1.position + s1.right * rw
 
-            // Slight tarmac tonal variation per strip (CCW upward)
+            // Slight tarmac tonal variation per strip (CCW upward) with world-space tiling UVs
+            val segLen = (s1.position - s0.position).let { kotlin.math.sqrt(it.x * it.x + it.y * it.y + it.z * it.z) }
+            val nextRoadV = roadV + segLen / 10f
             val asphaltBase = if ((i / 2) % 2 == 0) 0.21f else 0.192f
-            mb.addQuad(p0L, p0R, p1R, p1L, asphaltBase, asphaltBase + 0.01f, asphaltBase + 0.024f)
+            roadMb.addQuadUv(
+                p0L, p0R, p1R, p1L,
+                0f, roadV,
+                2f, roadV,
+                2f, nextRoadV,
+                0f, nextRoadV,
+                asphaltBase, asphaltBase + 0.01f, asphaltBase + 0.024f
+            )
+            roadV = nextRoadV
 
             // Subtle white outer edge paint lines
             val lineW = 0.16f
@@ -569,34 +766,19 @@ object ProceduralGeometryFactory {
                 }
             }
 
-            // Trackside scenery (trees / canyon rocks / alpine boulders) with proximity clearance check
+            // Trackside scenery (trees / canyon rocks / alpine boulders) via anchor slots
             val nearStartStraight = i < 12 || i > n - 12
             if (!nearStartStraight && i % 8 == 3) {
                 val side = if ((i / 8) % 2 == 0) 1f else -1f
                 val dist = rw + 5.6f + ((i * 17) % 5) * 0.65f
                 val pos = s0.position + s0.right * (side * dist) - Vec3(0f, 0.85f, 0f)
                 if (hasRoadClearance(pos, i, propClearance, track)) {
+                    val yaw = ((i * 53) % 360).toFloat()
                     if (isCanyon && (i / 8) % 3 != 0) {
-                        // Layered sandstone rock outcrop
-                        val m = if ((i / 8) % 2 == 0) biome.mountainA else biome.mountainB
-                        mb.addBox(pos.x, pos.y + 1.0f, pos.z, 2.8f, 2.2f, 2.6f, m.r, m.g, m.b)
-                        mb.addBox(pos.x + 0.4f, pos.y + 2.4f, pos.z - 0.3f, 1.9f, 1.1f, 1.8f, m.r * 1.08f, m.g * 1.06f, m.b * 1.04f)
+                        propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, yaw, 1.0f))
                     } else {
-                        val trunkR = if (isCanyon) 0.44f else 0.34f
-                        val trunkG = if (isCanyon) 0.31f else 0.23f
-                        val trunkB = if (isCanyon) 0.20f else 0.16f
                         val scale = if (isAlpine) 1.18f else if (isCanyon) 0.72f else 1.0f
-                        mb.addBox(pos.x, pos.y + 1.0f * scale, pos.z, 0.52f, 2.0f * scale, 0.52f, trunkR, trunkG, trunkB)
-                        mb.addCone(
-                            pos.x, pos.y + 1.8f * scale, pos.z,
-                            2.05f * scale, 4.1f * scale, 6,
-                            biome.foliageA.r, biome.foliageA.g, biome.foliageA.b
-                        )
-                        mb.addCone(
-                            pos.x, pos.y + 3.55f * scale, pos.z,
-                            1.42f * scale, 3.1f * scale, 6,
-                            biome.foliageB.r, biome.foliageB.g, biome.foliageB.b
-                        )
+                        propAnchors.add(PropAnchor(AssetSlot.TREE, pos.x, pos.y, pos.z, yaw, scale))
                     }
                 }
             }
@@ -606,8 +788,7 @@ object ProceduralGeometryFactory {
                 val side = if ((i / 15) % 2 == 0) -1f else 1f
                 val pos = s0.position + s0.right * (side * (rw + 9.2f)) - Vec3(0f, 1.8f, 0f)
                 if (hasRoadClearance(pos, i, propClearance + 2.0f, track)) {
-                    val m = biome.mountainB
-                    mb.addCone(pos.x, pos.y, pos.z, 3.4f, 4.8f, 5, m.r, m.g, m.b)
+                    propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, ((i * 37) % 360).toFloat(), 1.35f))
                 }
             }
 
@@ -617,15 +798,9 @@ object ProceduralGeometryFactory {
                 val side = if ((i / pylonStep) % 2 == 0) 1f else -1f
                 val postPos = s0.position + s0.right * (side * (rw + curbW + 1.35f))
                 if (hasRoadClearance(postPos, i, rw + 1.4f, track)) {
-                    mb.addOrientedBox(postPos + Vec3(0f, 3.25f, 0f), s0.forward, 0.30f, 6.5f, 0.30f, 0.28f, 0.32f, 0.38f)
-                    val armCenter = postPos - s0.right * (side * 0.85f) + Vec3(0f, 6.42f, 0f)
-                    mb.addOrientedBox(armCenter, s0.forward, 1.75f, 0.22f, 0.34f, 0.24f, 0.27f, 0.32f)
-                    val lampCenter = postPos - s0.right * (side * 1.15f) + Vec3(0f, 6.26f, 0f)
-                    mb.addOrientedBox(
-                        lampCenter, s0.forward,
-                        1.15f, 0.16f, 0.44f,
-                        biome.pylonLamp.r, biome.pylonLamp.g, biome.pylonLamp.b
-                    )
+                    val baseYawDeg = Math.toDegrees(kotlin.math.atan2(s0.forward.x.toDouble(), s0.forward.z.toDouble())).toFloat()
+                    val pylonYaw = if (side > 0f) baseYawDeg else baseYawDeg + 180f
+                    propAnchors.add(PropAnchor(AssetSlot.PYLON, postPos.x, postPos.y, postPos.z, pylonYaw, 1.0f))
                 }
             }
         }
@@ -634,14 +809,8 @@ object ProceduralGeometryFactory {
         val start = track.sampleAt(0)
         val standCenter = start.position - start.right * (rw + 7.2f)
         if (hasRoadClearance(standCenter, 0, rw + 2.5f, track)) {
-            // Tiered grandstand seating
-            mb.addOrientedBox(standCenter + Vec3(0f, 0.9f, 0f), start.forward, 5.8f, 1.8f, 26f, 0.26f, 0.29f, 0.34f)
-            mb.addOrientedBox(standCenter - start.right * 1.1f + Vec3(0f, 2.2f, 0f), start.forward, 3.8f, 1.4f, 26f, 0.36f, 0.39f, 0.44f)
-            mb.addOrientedBox(standCenter - start.right * 2.0f + Vec3(0f, 3.4f, 0f), start.forward, 2.2f, 1.2f, 26f, biome.gantryAccent.r * 0.85f, biome.gantryAccent.g * 0.85f, biome.gantryAccent.b * 0.85f)
-            // Back wall & roof canopy
-            mb.addOrientedBox(standCenter - start.right * 3.0f + Vec3(0f, 4.4f, 0f), start.forward, 0.45f, 7.2f, 26.4f, 0.18f, 0.21f, 0.25f)
-            mb.addOrientedBox(standCenter - start.right * 0.4f + Vec3(0f, 7.9f, 0f), start.forward, 6.8f, 0.45f, 27.2f, 0.88f, 0.90f, 0.92f)
-            mb.addOrientedBox(standCenter + start.right * 2.95f + Vec3(0f, 7.9f, 0f), start.forward, 0.28f, 0.58f, 27.2f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b)
+            val startYawDeg = Math.toDegrees(kotlin.math.atan2(start.forward.x.toDouble(), start.forward.z.toDouble())).toFloat()
+            propAnchors.add(PropAnchor(AssetSlot.GRANDSTAND, standCenter.x, standCenter.y, standCenter.z, startYawDeg, 1.0f))
         }
 
         val pitWallCenter = start.position + start.right * (rw + curbW + 1.4f)
@@ -685,11 +854,16 @@ object ProceduralGeometryFactory {
         val halfSpan = maxOf(halfSpanX, halfSpanZ)
         val floorHalf = maxOf(620f, halfSpan * 2.4f)
         val g = biome.ground
-        mb.addQuad(
+        val uvRepeat = floorHalf / 14f
+        groundMb.addQuadUv(
             Vec3(cx - floorHalf, -4.2f, cz - floorHalf),
             Vec3(cx - floorHalf, -4.2f, cz + floorHalf),
             Vec3(cx + floorHalf, -4.2f, cz + floorHalf),
             Vec3(cx + floorHalf, -4.2f, cz - floorHalf),
+            0f, 0f,
+            0f, uvRepeat,
+            uvRepeat, uvRepeat,
+            uvRepeat, 0f,
             g.r, g.g, g.b
         )
 
@@ -723,9 +897,44 @@ object ProceduralGeometryFactory {
             ringMb.addTriangle(p1, pPrev, subPeak, colSub.r * 0.94f, colSub.g * 0.94f, colSub.b * 0.94f)
         }
 
+        // Procedural fallback prop meshes centered at (0,0,0) with base Y=0
+        val treeMb = MeshBuilder(1024)
+        val trunkR = if (isCanyon) 0.44f else 0.34f
+        val trunkG = if (isCanyon) 0.31f else 0.23f
+        val trunkB = if (isCanyon) 0.20f else 0.16f
+        treeMb.addBox(0f, 1.0f, 0f, 0.52f, 2.0f, 0.52f, trunkR, trunkG, trunkB)
+        treeMb.addCone(0f, 1.8f, 0f, 2.05f, 4.1f, 6, biome.foliageA.r, biome.foliageA.g, biome.foliageA.b)
+        treeMb.addCone(0f, 3.55f, 0f, 1.42f, 3.1f, 6, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b)
+
+        val rockMb = MeshBuilder(512)
+        val mA = biome.mountainA
+        val mB = biome.mountainB
+        rockMb.addBox(0f, 1.0f, 0f, 2.8f, 2.2f, 2.6f, mA.r, mA.g, mA.b)
+        rockMb.addBox(0.35f, 2.35f, -0.25f, 1.9f, 1.1f, 1.8f, mB.r * 1.08f, mB.g * 1.06f, mB.b * 1.04f)
+
+        val pylonMb = MeshBuilder(512)
+        pylonMb.addBox(0f, 3.25f, 0f, 0.30f, 6.5f, 0.30f, 0.28f, 0.32f, 0.38f)
+        pylonMb.addBox(-0.85f, 6.42f, 0f, 1.75f, 0.22f, 0.34f, 0.24f, 0.27f, 0.32f)
+        pylonMb.addBox(-1.15f, 6.26f, 0f, 1.15f, 0.16f, 0.44f, biome.pylonLamp.r, biome.pylonLamp.g, biome.pylonLamp.b)
+
+        val standMb = MeshBuilder(1024)
+        standMb.addBox(0f, 0.9f, 0f, 5.8f, 1.8f, 26f, 0.26f, 0.29f, 0.34f)
+        standMb.addBox(-1.1f, 2.2f, 0f, 3.8f, 1.4f, 26f, 0.36f, 0.39f, 0.44f)
+        standMb.addBox(-2.0f, 3.4f, 0f, 2.2f, 1.2f, 26f, biome.gantryAccent.r * 0.85f, biome.gantryAccent.g * 0.85f, biome.gantryAccent.b * 0.85f)
+        standMb.addBox(-3.0f, 4.4f, 0f, 0.45f, 7.2f, 26.4f, 0.18f, 0.21f, 0.25f)
+        standMb.addBox(-0.4f, 7.9f, 0f, 6.8f, 0.45f, 27.2f, 0.88f, 0.90f, 0.92f)
+        standMb.addBox(2.95f, 7.9f, 0f, 0.28f, 0.58f, 27.2f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b)
+
         return TrackMeshBundle(
             mainMesh = GlMesh(mb.toFloatArray()),
+            roadMesh = GlMesh(roadMb.toFloatArray()),
+            groundMesh = GlMesh(groundMb.toFloatArray()),
             horizonRingMesh = GlMesh(ringMb.toFloatArray()),
+            treeFallbackMesh = GlMesh(treeMb.toFloatArray()),
+            rockFallbackMesh = GlMesh(rockMb.toFloatArray()),
+            pylonFallbackMesh = GlMesh(pylonMb.toFloatArray()),
+            grandstandFallbackMesh = GlMesh(standMb.toFloatArray()),
+            propAnchors = propAnchors,
             recommendedFarClip = recommendedFarClip
         )
     }

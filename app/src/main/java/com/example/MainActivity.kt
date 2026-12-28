@@ -12,8 +12,10 @@ import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -184,10 +186,22 @@ private fun TarmacZeroApp(
     val profile by gameEngine.profile.collectAsStateWithLifecycle()
     val lanState by gameEngine.lanState.collectAsStateWithLifecycle()
     val telemetry by gameEngine.telemetry.collectAsStateWithLifecycle()
+    val installedPacks by gameEngine.installedPacks.collectAsStateWithLifecycle()
+    val assetSyncState by gameEngine.assetSyncState.collectAsStateWithLifecycle()
+    val garagePreviewCarId by gameEngine.garagePreviewCarId.collectAsStateWithLifecycle()
+    val loadedPackCarIds by gameEngine.loadedPackCarIds.collectAsStateWithLifecycle()
     val inputMode by gameEngine.inputManager.inputMode.collectAsStateWithLifecycle()
     val gamepadName by gameEngine.inputManager.gamepadName.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
     var showExitDialog by remember { mutableStateOf(false) }
+
+    val zipPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            gameEngine.importAssetPackZip(uri)
+        }
+    }
 
     LaunchedEffect(showExitDialog) {
         onExitDialogVisibleChanged(showExitDialog)
@@ -295,11 +309,18 @@ private fun TarmacZeroApp(
             ScreenRoute.GARAGE -> {
                 GarageScreen(
                     profile = profile,
+                    previewCarId = garagePreviewCarId,
+                    loadedPackCarIds = loadedPackCarIds,
                     onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
                     onDragCar = { gameEngine.onGarageDrag(it) },
                     onDragCarEnd = { gameEngine.onGarageDragEnd() },
+                    onPreviewCar = { gameEngine.setGaragePreviewCar(it) },
+                    onPurchaseCar = { gameEngine.buyCar(it) },
+                    onEquipCar = { gameEngine.equipCar(it) },
                     onSelectColors = { body, accent -> gameEngine.setCarColors(body, accent) },
-                    onPurchaseUpgrade = { gameEngine.purchaseUpgrade(it) }
+                    onSetCarTint = { carId, tint -> gameEngine.setCarTint(carId, tint) },
+                    onPurchaseUpgrade = { carId, type -> gameEngine.buyCarUpgrade(carId, type) },
+                    onDowngradeUpgrade = { carId, type -> gameEngine.downgradeCarUpgrade(carId, type) }
                 )
             }
             ScreenRoute.SETTINGS -> {
@@ -317,8 +338,19 @@ private fun TarmacZeroApp(
                     onRecalibrateSensor = { gameEngine.recalibrateSensorCenter() },
                     onSetShowTelemetryOverlay = { gameEngine.setShowTelemetryOverlay(it) },
                     onStartSandbox = { biome -> gameEngine.startSandboxTest(biome) },
+                    onSetDevCredits = { amount -> gameEngine.setDevCredits(amount) },
                     onLockDevMode = { gameEngine.lockDevMode() },
-                    onResetCareerProgress = { gameEngine.resetCareerProgress() }
+                    onResetCareerProgress = { gameEngine.resetCareerProgress() },
+                    installedPacks = installedPacks,
+                    assetSyncState = assetSyncState,
+                    onUpdateAudioSettings = { gameEngine.updateAudioSettings(it) },
+                    onUpdateAssetSettings = { gameEngine.updateAssetSettings(it) },
+                    onSyncAssetsRemote = { primary, mirror -> gameEngine.syncAssetsFromRemote(primary, mirror) },
+                    onImportAssetZip = {
+                        zipPickerLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                    },
+                    onTogglePackEnabled = { id, enabled -> gameEngine.setPackEnabled(id, enabled) },
+                    onDeletePack = { id -> gameEngine.deleteAssetPack(id) }
                 )
             }
             ScreenRoute.ABOUT -> {

@@ -1,5 +1,8 @@
 package com.example.game.model
 
+import com.example.game.assets.AssetSettings
+import com.example.game.assets.AudioSettings
+import com.example.game.assets.LoadedAssetSnapshot
 import kotlin.math.abs
 
 enum class ScreenRoute {
@@ -219,10 +222,10 @@ enum class TrackId(
         laps = 3,
         unlockCost = 0,
         roadHalfWidth = 8.6f,
-        rewardFirst = 450,
-        rewardSecond = 300,
-        rewardThird = 200,
-        rewardFourth = 120,
+        rewardFirst = 220,
+        rewardSecond = 140,
+        rewardThird = 85,
+        rewardFourth = 45,
         defaultBiome = TrackBiome.SUNLIT
     ),
     RIDGE_SWITCHBACK(
@@ -230,12 +233,12 @@ enum class TrackId(
         displayName = "Ridge Switchback",
         subtitle = "Mountain pass climb with cresting hairpin and downhill esses",
         laps = 3,
-        unlockCost = 500,
+        unlockCost = 1800,
         roadHalfWidth = 7.6f,
-        rewardFirst = 750,
-        rewardSecond = 500,
-        rewardThird = 340,
-        rewardFourth = 200,
+        rewardFirst = 380,
+        rewardSecond = 240,
+        rewardThird = 145,
+        rewardFourth = 75,
         defaultBiome = TrackBiome.ALPINE
     ),
     SANDBOX_OVAL(
@@ -351,13 +354,42 @@ data class PlayerProfile(
     val bodyColorArgb: Int = CarPalettes.bodyColors.first().argb,
     val accentColorArgb: Int = CarPalettes.accentColors.first().argb,
     val upgrades: UpgradeLevels = UpgradeLevels(),
+    val unlockedCarIds: Set<String> = setOf(CarCatalog.STARTER_CAR_ID),
+    val selectedCarId: String = CarCatalog.STARTER_CAR_ID,
+    val carUpgradesById: Map<String, CarUpgradeLevels> = emptyMap(),
+    val carTintArgbById: Map<String, Int> = emptyMap(),
     val steeringSensitivity: Float = 1.0f,
     val gamepadDeadzone: Float = 0.14f,
-    val graphics: GraphicsSettings = GraphicsSettings(),
     val controls: ControlSettings = ControlSettings(),
+    val graphics: GraphicsSettings = GraphicsSettings(),
+    val assetSettings: AssetSettings = AssetSettings(),
+    val audioSettings: AudioSettings = AudioSettings(),
     val devModeUnlocked: Boolean = false,
     val showTelemetryOverlay: Boolean = false
 ) {
+    val activeCarSpec: CarSpec
+        get() {
+            val candidate = CarCatalog.getById(selectedCarId)
+            return if (CarCatalog.isCarUnlocked(candidate, unlockedCarIds, devModeUnlocked)) {
+                candidate
+            } else {
+                CarCatalog.getById(CarCatalog.STARTER_CAR_ID)
+            }
+        }
+
+    fun upgradesFor(carId: String): CarUpgradeLevels = carUpgradesById[carId] ?: CarUpgradeLevels.STOCK
+
+    fun tintFor(carId: String): Int? = carTintArgbById[carId]
+
+    fun tpFor(carId: String): Int = CarCatalog.computeTp(CarCatalog.getById(carId), upgradesFor(carId))
+
+    val activeTp: Int get() = tpFor(activeCarSpec.id)
+
+    val activeClass: CarClass get() = CarCatalog.classForTp(activeTp)
+
+    fun isCarUnlocked(carId: String): Boolean =
+        CarCatalog.isCarUnlocked(CarCatalog.getById(carId), unlockedCarIds, devModeUnlocked)
+
     fun isTrackUnlocked(trackId: TrackId): Boolean =
         if (trackId.isSandbox) devModeUnlocked else (trackId.unlockCost == 0 || unlockedTrackIds.contains(trackId.id))
 }
@@ -401,7 +433,9 @@ data class CarRenderState(
     val prevHeadingYaw: Float = headingYaw,
     val prevPitch: Float = pitch,
     val prevRoll: Float = roll,
-    val prevWheelSpin: Float = wheelSpin
+    val prevWheelSpin: Float = wheelSpin,
+    val skinId: String = CarCatalog.STARTER_CAR_ID,
+    val tintArgb: Int? = null
 )
 
 data class RenderSnapshot(
@@ -412,11 +446,14 @@ data class RenderSnapshot(
     val cars: List<CarRenderState> = emptyList(),
     val focusCarId: Int = 0,
     val garageYawDeg: Float = 28f,
+    val garageCarId: String = CarCatalog.STARTER_CAR_ID,
+    val garageTintArgb: Int? = null,
     val garageBodyColorArgb: Int = CarPalettes.bodyColors.first().argb,
     val garageAccentColorArgb: Int = CarPalettes.accentColors.first().argb,
     val menuTimeSec: Float = 0f,
     val interpAlpha: Float = 1f,
-    val snapshotTimeNanos: Long = 0L
+    val snapshotTimeNanos: Long = 0L,
+    val assets: LoadedAssetSnapshot = LoadedAssetSnapshot.EMPTY
 )
 
 data class RaceResultEntry(

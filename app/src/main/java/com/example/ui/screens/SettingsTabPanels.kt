@@ -19,12 +19,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -422,12 +428,16 @@ internal fun SettingsControlsTab(
 @Composable
 internal fun SettingsDevTab(
     telemetry: TelemetrySnapshot,
+    currentCredits: Int,
     showTelemetryOverlay: Boolean,
     onSetShowTelemetryOverlay: (Boolean) -> Unit,
+    onSetDevCredits: (Int) -> Unit,
     onStartSandbox: (TrackBiome) -> Unit,
     onLockDevMode: () -> Unit
 ) {
     var sandboxBiome by remember { mutableStateOf(TrackBiome.SUNLIT) }
+    var creditsInput by remember(currentCredits) { mutableStateOf(currentCredits.toString()) }
+    var creditsStatus by remember { mutableStateOf<String?>(null) }
 
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -476,6 +486,59 @@ internal fun SettingsDevTab(
                     testTag = "dev_telemetry_overlay_switch",
                     onCheckedChange = onSetShowTelemetryOverlay
                 )
+
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(TarmacBorder))
+
+                Text("CREDITS MODIFIER", style = MaterialTheme.typography.labelSmall, color = AmberGold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = creditsInput,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(7)
+                            creditsInput = digits
+                            creditsStatus = null
+                        },
+                        singleLine = true,
+                        label = { Text("Enter Credits") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dev_credits_input"),
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = AsphaltWhite,
+                            unfocusedTextColor = AsphaltWhite,
+                            focusedBorderColor = AmberGold,
+                            unfocusedBorderColor = TarmacBorder
+                        )
+                    )
+                    Button(
+                        onClick = {
+                            val amount = (creditsInput.toIntOrNull() ?: 0)
+                                .coerceIn(0, com.example.game.model.CarCatalog.MAX_CREDITS_CAP)
+                            onSetDevCredits(amount)
+                            creditsInput = amount.toString()
+                            creditsStatus = "Set to $amount CR"
+                        },
+                        shape = rememberSlantShape(5.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("dev_set_credits_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberGold,
+                            contentColor = TarmacDeep
+                        )
+                    ) {
+                        Text("SET", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                creditsStatus?.let { msg ->
+                    Text(text = msg, style = MaterialTheme.typography.labelSmall, color = RacingGreen)
+                }
 
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(TarmacBorder))
 

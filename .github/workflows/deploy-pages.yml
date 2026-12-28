@@ -77,6 +77,21 @@ jobs:
           console.log(`Staged GitHub Pages site for ${repo} (version ${appVersion}).`);
           EOF
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Mirror promotional site to InfinityFree via FTPS
+        env:
+          FTPS_SECRET: ${{ secrets.FTPS_SECRET }}
+        run: |
+          if [ -z "${FTPS_SECRET:-}" ]; then
+            echo "FTPS_SECRET not configured; skipping InfinityFree promo site upload."
+            exit 0
+          fi
+          python3 scripts/ftps_upload.py --mode site --local-dir _site
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

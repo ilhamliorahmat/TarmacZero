@@ -1,5 +1,8 @@
 package com.example.game.physics
 
+import com.example.game.model.CarCatalog
+import com.example.game.model.CarSpec
+import com.example.game.model.CarUpgradeLevels
 import com.example.game.model.ControlInput
 import com.example.game.model.UpgradeLevels
 import com.example.game.model.normalizeAngleRad
@@ -18,7 +21,8 @@ data class VehicleTuning(
     val accelerationMps2: Float,
     val brakeDecelMps2: Float,
     val lateralGrip: Float,
-    val steerRateRad: Float
+    val steerRateRad: Float,
+    val cornerSpeedBleed: Float = 0f
 ) {
     companion object {
         fun fromUpgrades(upgrades: UpgradeLevels): VehicleTuning {
@@ -32,7 +36,35 @@ data class VehicleTuning(
                 accelerationMps2 = 22.0f + turboLv * 2.8f,
                 brakeDecelMps2 = 34.0f + brakeLv * 4.5f,
                 lateralGrip = 8.4f + tireLv * 1.15f,
-                steerRateRad = 2.45f + tireLv * 0.14f
+                steerRateRad = 2.45f + tireLv * 0.14f,
+                cornerSpeedBleed = 0f
+            )
+        }
+
+        fun fromCarSpecAndUpgrades(spec: CarSpec, upgrades: CarUpgradeLevels): VehicleTuning {
+            val tp = CarCatalog.computeTp(spec, upgrades)
+            val tpNorm = ((tp - 400).toFloat() / 1200f).coerceIn(0f, 1.35f)
+            return VehicleTuning(
+                maxForwardSpeedMps = (41.0f + tpNorm * 20.0f) * spec.topSpeedBias + upgrades.engine * 0.85f,
+                maxReverseSpeedMps = 13.5f,
+                accelerationMps2 = (18.5f + tpNorm * 13.5f) * spec.accelBias + upgrades.turbo * 0.65f,
+                brakeDecelMps2 = (28.0f + tpNorm * 13.0f) * spec.brakeBias + upgrades.brakes * 1.0f,
+                lateralGrip = (7.2f + tpNorm * 3.1f) * spec.gripBias + upgrades.tires * 0.42f,
+                steerRateRad = (2.25f + tpNorm * 0.55f) * spec.gripBias.coerceIn(0.88f, 1.16f) + upgrades.tires * 0.05f,
+                cornerSpeedBleed = spec.cornerSpeedBleed
+            )
+        }
+
+        fun forAiAtTp(spec: CarSpec, targetTp: Int, skillScale: Float = 1.0f): VehicleTuning {
+            val tpNorm = ((targetTp - 400).toFloat() / 1200f).coerceIn(0f, 1.35f)
+            return VehicleTuning(
+                maxForwardSpeedMps = ((40.5f + tpNorm * 19.5f) * spec.topSpeedBias) * skillScale,
+                maxReverseSpeedMps = 10.0f,
+                accelerationMps2 = ((18.5f + tpNorm * 13.0f) * spec.accelBias) * skillScale,
+                brakeDecelMps2 = (30.0f + tpNorm * 12.0f) * spec.brakeBias,
+                lateralGrip = (8.0f + tpNorm * 3.0f) * spec.gripBias,
+                steerRateRad = 2.45f + tpNorm * 0.40f,
+                cornerSpeedBleed = spec.cornerSpeedBleed * 0.6f
             )
         }
 
@@ -55,7 +87,9 @@ class CarPhysicsState(
     val isLocalPlayer: Boolean,
     val isAi: Boolean,
     val isRemote: Boolean,
-    var tuning: VehicleTuning
+    var tuning: VehicleTuning,
+    var skinId: String = CarCatalog.STARTER_CAR_ID,
+    var tintArgb: Int? = null
 ) {
     var x: Float = 0f
     var y: Float = 0f
@@ -261,6 +295,12 @@ object VehiclePhysics {
         val driftBoost = if (handbrake) 1.38f else 1f
         val yawDelta = -steerInput * car.tuning.steerRateRad * steerFactor * highSpeedDamp * driftBoost * dirSign * dt
         car.headingYaw = normalizeAngleRad(car.headingYaw + yawDelta)
+
+        // Character-specific corner momentum bleed (e.g. heavy muscle cars pulling hard on straights)
+        if (!car.finished && car.tuning.cornerSpeedBleed > 0f && abs(steerInput) > 0.15f && forwardVel > 10f) {
+            val bleed = car.tuning.cornerSpeedBleed * abs(steerInput) * (forwardVel / 22f) * 14f * dt
+            forwardVel = max(8f, forwardVel - bleed)
+        }
 
         // Recompute frame after steering
         val nfx = sin(car.headingYaw)

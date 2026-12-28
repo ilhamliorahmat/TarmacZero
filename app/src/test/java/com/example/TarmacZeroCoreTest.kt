@@ -342,4 +342,265 @@ class TarmacZeroCoreTest {
         assertTrue(policy.shouldUseOffscreen(1024, 576, 1280, 720, activeSamples = 0, offscreenFallbackTriggered = false))
         assertFalse(policy.shouldUseOffscreen(1024, 576, 1280, 720, activeSamples = 2, offscreenFallbackTriggered = true))
     }
+
+    @Test
+    fun assetSecurity_validatesHttpsZipSlipHtmlAndManifest() {
+        val sec = com.example.game.assets.AssetSecurity
+        assertTrue(sec.isSafeHttpsUrl("https://github.com/user/repo/releases/download/assets-latest/manifest.json"))
+        assertFalse(sec.isSafeHttpsUrl("http://example.com/manifest.json"))
+        assertFalse(sec.isSafeHttpsUrl("https://user:pass@example.com/manifest.json"))
+        assertFalse(sec.isSafeHttpsUrl("javascript:alert(1)"))
+
+        assertTrue(sec.isValidRelativeZipPath("cars/car_skin.glb"))
+        assertFalse(sec.isValidRelativeZipPath("../evil.glb"))
+        assertFalse(sec.isValidRelativeZipPath("/etc/passwd"))
+        assertFalse(sec.isValidRelativeZipPath("cars\\car_skin.glb"))
+        assertFalse(sec.isValidRelativeZipPath("C:car_skin.glb"))
+
+        val htmlBytes = "<html><script src=\"/aes.js\"></script></html>".toByteArray(Charsets.UTF_8)
+        assertTrue(sec.looksLikeHtmlChallenge(htmlBytes, "text/html"))
+        val zipBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+        assertFalse(sec.looksLikeHtmlChallenge(zipBytes, "application/zip"))
+
+        val validSha = sec.sha256Hex("hello".toByteArray(Charsets.UTF_8))
+        val manifestJson = """
+            {
+              "schemaVersion": 1,
+              "updatedAt": "2026-01-01T00:00:00Z",
+              "packs": [
+                {
+                  "packId": "cars",
+                  "name": "Cars Pack",
+                  "version": "1.0.0",
+                  "description": "Custom car skin",
+                  "parts": [
+                    {
+                      "filename": "cars.zip",
+                      "url": "https://example.com/game/assets/cars.zip",
+                      "sha256": "$validSha",
+                      "sizeBytes": 1234
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = sec.parseManifestJson(manifestJson)
+        assertEquals(1, parsed.packs.size)
+        assertEquals("cars", parsed.packs[0].packId)
+        assertEquals(validSha, parsed.packs[0].parts[0].sha256)
+
+        val badHttpManifest = manifestJson.replace("https://example.com", "http://example.com")
+        var rejectedHttp = false
+        try {
+            sec.parseManifestJson(badHttpManifest)
+        } catch (_: IllegalArgumentException) {
+            rejectedHttp = true
+        }
+        assertTrue("Manifest with http:// URL must be rejected", rejectedHttp)
+    }
+
+    @Test
+    fun objLoaderAndMeshNormalizer_parseAndAlignCarSkin() {
+        val obj = """
+            v -2.0 1.0 -5.0
+            v  2.0 1.0 -5.0
+            v  2.0 1.0  5.0
+            v -2.0 1.0  5.0
+            v  0.0 4.0  0.0
+            f 1 2 3 4
+            f 1 2 5
+        """.trimIndent()
+        val parsed = com.example.game.assets.ObjLoader.parse(obj)
+        assertEquals(9, parsed.vertexCount)
+
+        val norm = com.example.game.assets.MeshNormalizer.normalizeForSlot(
+            parsed,
+            com.example.game.assets.AssetSlot.CAR_SKIN
+        )
+        var minY = Float.POSITIVE_INFINITY
+        var minZ = Float.POSITIVE_INFINITY
+        var maxZ = Float.NEGATIVE_INFINITY
+        val stride = com.example.game.assets.CpuMeshData.FLOATS_PER_VERTEX
+        for (i in 0 until norm.vertexCount) {
+            val y = norm.vertices[i * stride + 1]
+            val z = norm.vertices[i * stride + 2]
+            if (y < minY) minY = y
+            if (z < minZ) minZ = z
+            if (z > maxZ) maxZ = z
+        }
+        assertEquals(0f, minY, 0.001f)
+        assertEquals(4.20f, maxZ - minZ, 0.01f)
+    }
+
+    @Test
+    fun glbLoader_rejectsBadMagicAndTruncatedHeader() {
+        var failedSmall = false
+        try {
+            com.example.game.assets.GlbLoader.parseBytes(byteArrayOf(1, 2, 3, 4))
+        } catch (_: IllegalArgumentException) {
+            failedSmall = true
+        }
+        assertTrue(failedSmall)
+
+        val bad = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x12345678)
+            .putInt(2)
+            .putInt(24)
+            .array()
+        var failedMagic = false
+        try {
+            com.example.game.assets.GlbLoader.parseBytes(bad)
+        } catch (_: IllegalArgumentException) {
+            failedMagic = true
+        }
+        assertTrue(failedMagic)
+    }
+
+    @Test
+    fun carCatalog_exactRosterTpBoundsAndPrices() {
+        val expected = mapOf(
+            "tarmac_wheelers" to Triple(400, 750, 0),
+            "monda_city" to Triple(450, 780, 1200),
+            "folkscart_van" to Triple(510, 800, 1500),
+            "sheep_trail" to Triple(710, 1025, 2200),
+            "baguette_street" to Triple(800, 1200, 2750),
+            "maung_tactical" to Triple(950, 1300, 3500),
+            "murrika_marro" to Triple(1020, 1400, 5800),
+            "polvec" to Triple(1020, 1600, 0)
+        )
+        assertEquals(8, com.example.game.model.CarCatalog.garageCars.size)
+        val stock = com.example.game.model.CarUpgradeLevels(0, 0, 0, 0)
+        val maxed = com.example.game.model.CarUpgradeLevels(5, 5, 5, 5)
+        for ((id, triple) in expected) {
+            val spec = com.example.game.model.CarCatalog.getById(id)
+            assertEquals(id, spec.id)
+            assertEquals("baseTp mismatch for $id", triple.first, com.example.game.model.CarCatalog.computeTp(spec, stock))
+            assertEquals("maxTp mismatch for $id", triple.second, com.example.game.model.CarCatalog.computeTp(spec, maxed))
+            assertEquals("price mismatch for $id", triple.third, spec.priceCredits)
+        }
+        // Reserved cars packaged but hidden from Garage
+        val reservedIds = listOf("rally", "lamb", "italia", "ghini", "fenyr")
+        for (rid in reservedIds) {
+            val spec = com.example.game.model.CarCatalog.getById(rid)
+            assertTrue("$rid must be reserved", spec.isReserved)
+            assertFalse(com.example.game.model.CarCatalog.garageCars.any { it.id == rid })
+        }
+    }
+
+    @Test
+    fun carCatalog_truncatedRefundIs25PercentAndDisablesAtL0() {
+        val spec = com.example.game.model.CarCatalog.getById("tarmac_wheelers")
+        assertEquals(0, com.example.game.model.CarCatalog.downgradeRefund(spec, 0))
+        for (lv in 1..5) {
+            val paid = com.example.game.model.CarCatalog.upgradeCost(spec, lv - 1)
+            val refund = com.example.game.model.CarCatalog.downgradeRefund(spec, lv)
+            assertEquals(paid / 4, refund)
+            assertTrue("Net loss must be 75% (refund < paid)", refund < paid)
+        }
+    }
+
+    @Test
+    fun carCatalog_polvecLockedNormallyUnlockedInDevAndAiMatchesClass() {
+        val polvec = com.example.game.model.CarCatalog.getById("polvec")
+        assertFalse(com.example.game.model.CarCatalog.isCarUnlocked(polvec, setOf("tarmac_wheelers"), devModeUnlocked = false))
+        assertTrue(com.example.game.model.CarCatalog.isCarUnlocked(polvec, setOf("tarmac_wheelers"), devModeUnlocked = true))
+
+        // Class E player (400 TP) must NEVER face Class C/B/A AI
+        val aiE = com.example.game.model.CarCatalog.matchAiOpponents(playerTp = 420, count = 3)
+        assertEquals(3, aiE.size)
+        for ((_, aiTp) in aiE) {
+            assertEquals(com.example.game.model.CarClass.E, com.example.game.model.CarCatalog.classForTp(aiTp))
+        }
+
+        // Class C player (1150 TP) only faces Class C AI
+        val aiC = com.example.game.model.CarCatalog.matchAiOpponents(playerTp = 1150, count = 3)
+        for ((_, aiTp) in aiC) {
+            assertEquals(com.example.game.model.CarClass.C, com.example.game.model.CarCatalog.classForTp(aiTp))
+        }
+
+        // Higher classes A..SS+ exist as Coming soon placeholders
+        assertTrue(com.example.game.model.CarClass.A.comingSoon)
+        assertTrue(com.example.game.model.CarClass.S.comingSoon)
+        assertTrue(com.example.game.model.CarClass.SS.comingSoon)
+        assertTrue(com.example.game.model.CarClass.SS_PLUS.comingSoon)
+    }
+
+    @Test
+    fun carCatalog_reducedPayoutsScaleByClassAndTrack() {
+        assertEquals(220, TrackId.SUNLINE_OVAL.rewardFirst)
+        assertEquals(1800, TrackId.RIDGE_SWITCHBACK.unlockCost)
+        assertEquals(380, TrackId.RIDGE_SWITCHBACK.rewardFirst)
+
+        val eReward = com.example.game.model.CarCatalog.rewardForRace(TrackId.SUNLINE_OVAL, 1, 450)
+        val cReward = com.example.game.model.CarCatalog.rewardForRace(TrackId.SUNLINE_OVAL, 1, 1100)
+        assertEquals(220, eReward)
+        assertTrue("Class C payout ($cReward) should exceed Class E ($eReward)", cReward > eReward)
+    }
+
+    @Test
+    fun murrikaMarro_cornerSpeedBleedSlowsMoreInTurns() {
+        val track = TrackGenerator.buildTrack(TrackId.SANDBOX_OVAL)
+        val marroSpec = com.example.game.model.CarCatalog.getById("murrika_marro")
+        val streetSpec = com.example.game.model.CarCatalog.getById("baguette_street")
+        val stock = com.example.game.model.CarUpgradeLevels.STOCK
+
+        val marro = com.example.game.physics.CarPhysicsState(
+            id = 0, name = "Marro", bodyColorArgb = 0, accentColorArgb = 0,
+            isLocalPlayer = true, isAi = false, isRemote = false,
+            tuning = VehicleTuning.fromCarSpecAndUpgrades(marroSpec, stock)
+        )
+        val street = com.example.game.physics.CarPhysicsState(
+            id = 1, name = "Street", bodyColorArgb = 0, accentColorArgb = 0,
+            isLocalPlayer = false, isAi = false, isRemote = false,
+            tuning = VehicleTuning.fromCarSpecAndUpgrades(streetSpec, stock)
+        )
+        marro.resetOnGrid(track, 0)
+        street.resetOnGrid(track, 0)
+        marro.vx = kotlin.math.sin(marro.headingYaw) * 35f
+        marro.vz = kotlin.math.cos(marro.headingYaw) * 35f
+        street.vx = kotlin.math.sin(street.headingYaw) * 35f
+        street.vz = kotlin.math.cos(street.headingYaw) * 35f
+
+        repeat(45) {
+            com.example.game.physics.VehiclePhysics.step(
+                marro, com.example.game.model.ControlInput(steer = 1f, throttle = 0f),
+                track, 1f / 60f, it * 16L, targetLaps = 0, allowMovement = true
+            )
+            com.example.game.physics.VehiclePhysics.step(
+                street, com.example.game.model.ControlInput(steer = 1f, throttle = 0f),
+                track, 1f / 60f, it * 16L, targetLaps = 0, allowMovement = true
+            )
+        }
+        assertTrue(
+            "Expected Murrika Marro (${marro.speedMps()}) to shed more speed in turns than Baguette (${street.speedMps()})",
+            marro.speedMps() < street.speedMps()
+        )
+    }
+
+    @Test
+    fun splitCarPackGlbs_allTwelvePairsExistAndHaveValidGlbHeaders() {
+        val packDir = java.io.File("../asset_packs_src/cars").takeIf { it.isDirectory }
+            ?: java.io.File("asset_packs_src/cars")
+        assertTrue("Expected asset_packs_src/cars directory", packDir.isDirectory)
+        assertTrue("Expected pack.json", java.io.File(packDir, "pack.json").isFile)
+        assertTrue("Expected License.txt", java.io.File(packDir, "License.txt").isFile)
+
+        val allIds = listOf(
+            "monda_city", "folkscart_van", "sheep_trail", "baguette_street",
+            "maung_tactical", "murrika_marro", "polvec",
+            "rally", "lamb", "italia", "ghini", "fenyr"
+        )
+        for (id in allIds) {
+            for (name in listOf("$id.glb", "${id}_wheel.glb")) {
+                val f = java.io.File(packDir, name)
+                assertTrue("Missing $name", f.isFile && f.length() > 1000L)
+                val bytes = f.readBytes()
+                val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                assertEquals("Bad GLB magic in $name", com.example.game.assets.GlbLoader.GLB_MAGIC, buf.int)
+                assertEquals("Bad glTF version in $name", 2, buf.int)
+                assertEquals("Size mismatch in $name", bytes.size, buf.int)
+            }
+        }
+    }
 }

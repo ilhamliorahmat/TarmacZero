@@ -1,11 +1,22 @@
 package com.example.game.engine
 
 import android.content.Context
+import android.net.Uri
+import com.example.game.assets.AssetPackManager
+import com.example.game.assets.AssetSettings
+import com.example.game.assets.AssetSyncState
+import com.example.game.assets.AudioCue
+import com.example.game.assets.AudioSettings
+import com.example.game.assets.InstalledAssetPack
+import com.example.game.assets.LoadedAssetSnapshot
+import com.example.game.assets.SoundManager
 import com.example.game.data.PlayerProgressRepository
 import com.example.game.input.InputManager
 import com.example.game.input.SensorSteeringController
+import com.example.game.model.CarCatalog
 import com.example.game.model.CarPalettes
 import com.example.game.model.CarRenderState
+import com.example.game.model.CarUpgradeType
 import com.example.game.model.ControlInput
 import com.example.game.model.ControlScheme
 import com.example.game.model.ControlSettings
@@ -50,6 +61,8 @@ class GameEngine(context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val repository = PlayerProgressRepository(context.applicationContext)
+    val assetPackManager = AssetPackManager(context.applicationContext)
+    val soundManager = SoundManager()
 
     val inputManager = InputManager(onPauseToggle = { togglePause() })
     val sensorController = SensorSteeringController(context.applicationContext) { tiltDeg, steer ->
@@ -72,11 +85,26 @@ class GameEngine(context: Context) {
     private val _racePhase = MutableStateFlow(RacePhase.IDLE)
     val racePhaseState: StateFlow<RacePhase> = _racePhase.asStateFlow()
 
+    private val _installedPacks = MutableStateFlow<List<InstalledAssetPack>>(emptyList())
+    val installedPacks: StateFlow<List<InstalledAssetPack>> = _installedPacks.asStateFlow()
+
+    private val _assetSyncState = MutableStateFlow<AssetSyncState>(AssetSyncState.Idle)
+    val assetSyncState: StateFlow<AssetSyncState> = _assetSyncState.asStateFlow()
+
+    @Volatile private var loadedAssetSnapshot: LoadedAssetSnapshot = LoadedAssetSnapshot.EMPTY
+    @Volatile private var lastLoadedEnabledPackKey: String? = null
+    @Volatile private var lastCountdownBeepInt: Int = -1
+    @Volatile private var lastLocalLapSound: Int = 1
+
     @Volatile private var lastRendererSample: RendererTelemetrySample? = null
     @Volatile private var lastPolledInput = ControlInput()
     @Volatile private var menuTelemetryAccumSec = 0f
 
     private val _garageYawDeg = MutableStateFlow(30f)
+    private val _garagePreviewCarId = MutableStateFlow(CarCatalog.STARTER_CAR_ID)
+    val garagePreviewCarId: StateFlow<String> = _garagePreviewCarId.asStateFlow()
+    private val _loadedPackCarIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadedPackCarIds: StateFlow<Set<String>> = _loadedPackCarIds.asStateFlow()
     @Volatile private var garageDragging = false
     @Volatile private var garageAutoYaw = 30f
 
@@ -130,16 +158,25 @@ class GameEngine(context: Context) {
                 _profile.value = p
                 inputManager.applyControlSettings(p.controls)
                 sensorController.updateTuning(p.controls.steeringSensitivity, p.controls.sensorInvert)
+                soundManager.applyAudioSettings(p.audioSettings)
+                val enabledKey = p.assetSettings.enabledPackIds.sorted().joinToString(",")
+                if (lastLoadedEnabledPackKey != enabledKey) {
+                    lastLoadedEnabledPackKey = enabledKey
+                    refreshInstalledAssetsAsync(p.assetSettings.enabledPackIds)
+                }
                 updateSensorLifecycle()
                 if (_screen.value == ScreenRoute.LAN_LOBBY) {
                     lanManager.updateHostProfile(p)
                 }
                 synchronized(simLock) {
                     activeCars.firstOrNull { it.isLocalPlayer }?.let { local ->
+                        val spec = p.activeCarSpec
                         local.name = p.driverName
                         local.bodyColorArgb = p.bodyColorArgb
                         local.accentColorArgb = p.accentColorArgb
-                        local.tuning = VehicleTuning.fromUpgrades(p.upgrades)
+                        local.skinId = spec.id
+                        local.tintArgb = p.tintFor(spec.id)
+                        local.tuning = VehicleTuning.fromCarSpecAndUpgrades(spec, p.upgradesFor(spec.id))
                     }
                 }
             }
@@ -153,11 +190,13 @@ class GameEngine(context: Context) {
 
     fun onAppResume() {
         inputManager.hasConnectedGamepad()
+        soundManager.resume()
         updateSensorLifecycle()
     }
 
     fun onAppPause() {
         sensorController.stop()
+        soundManager.pause()
     }
 
     fun recalibrateSensorCenter() {
@@ -182,6 +221,7 @@ class GameEngine(context: Context) {
             activeCars.clear()
             aiControllers.clear()
             val p = _profile.value
+            val activeSpec = p.activeCarSpec
             val playerCar = CarPhysicsState(
                 id = 0,
                 name = p.driverName,
@@ -190,13 +230,17 @@ class GameEngine(context: Context) {
                 isLocalPlayer = true,
                 isAi = false,
                 isRemote = false,
-                tuning = VehicleTuning.fromUpgrades(p.upgrades)
+                tuning = VehicleTuning.fromCarSpecAndUpgrades(activeSpec, p.upgradesFor(activeSpec.id)),
+                skinId = activeSpec.id,
+                tintArgb = p.tintFor(activeSpec.id)
             )
             playerCar.resetOnGrid(activeTrack, 0)
             activeCars.add(playerCar)
 
+            val aiMatches = CarCatalog.matchAiOpponents(p.activeTp, count = 3, installedPackCarIds = _loadedPackCarIds.value)
             for (i in 0 until 3) {
                 val (body, accent) = CarPalettes.aiColors[i]
+                val (aiSpec, aiTp) = aiMatches[i]
                 val ai = CarPhysicsState(
                     id = i + 1,
                     name = CarPalettes.aiNames[i],
@@ -205,7 +249,8 @@ class GameEngine(context: Context) {
                     isLocalPlayer = false,
                     isAi = true,
                     isRemote = false,
-                    tuning = VehicleTuning.forAi(0.92f)
+                    tuning = VehicleTuning.forAiAtTp(aiSpec, aiTp, 0.94f),
+                    skinId = aiSpec.id
                 )
                 ai.resetOnGrid(activeTrack, i + 1)
                 activeCars.add(ai)
@@ -218,7 +263,9 @@ class GameEngine(context: Context) {
     }
 
     fun navigateTo(route: ScreenRoute) {
-        if (route == ScreenRoute.LAN_LOBBY) {
+        if (route == ScreenRoute.GARAGE) {
+            _garagePreviewCarId.value = _profile.value.activeCarSpec.id
+        } else if (route == ScreenRoute.LAN_LOBBY) {
             lanManager.refreshLocalIp()
         } else if (_screen.value == ScreenRoute.LAN_LOBBY && route != ScreenRoute.RACING) {
             lanManager.leaveSession()
@@ -262,6 +309,7 @@ class GameEngine(context: Context) {
             aiControllers.clear()
 
             localCarId = 0
+            val activeSpec = p.activeCarSpec
             val playerCar = CarPhysicsState(
                 id = 0,
                 name = p.driverName,
@@ -270,19 +318,27 @@ class GameEngine(context: Context) {
                 isLocalPlayer = true,
                 isAi = false,
                 isRemote = false,
-                tuning = VehicleTuning.fromUpgrades(p.upgrades)
+                tuning = VehicleTuning.fromCarSpecAndUpgrades(activeSpec, p.upgradesFor(activeSpec.id)),
+                skinId = activeSpec.id,
+                tintArgb = p.tintFor(activeSpec.id)
             )
             playerCar.resetOnGrid(activeTrack, 0)
             activeCars.add(playerCar)
 
             if (!trackId.isSandbox) {
                 val laneOffsets = listOf(-0.6f, 0.55f, -0.15f)
+                val aiMatches = CarCatalog.matchAiOpponents(
+                    playerTp = p.activeTp,
+                    count = 3,
+                    installedPackCarIds = _loadedPackCarIds.value
+                )
                 for (i in 0 until 3) {
                     val (body, accent) = CarPalettes.aiColors[i]
+                    val (aiSpec, aiTp) = aiMatches[i]
                     val skill = when (trackId) {
-                        TrackId.SUNLINE_OVAL -> 0.88f + i * 0.04f
-                        TrackId.RIDGE_SWITCHBACK -> 0.86f + i * 0.045f
-                        TrackId.SANDBOX_OVAL -> 0.90f
+                        TrackId.SUNLINE_OVAL -> 0.90f + i * 0.035f
+                        TrackId.RIDGE_SWITCHBACK -> 0.88f + i * 0.04f
+                        TrackId.SANDBOX_OVAL -> 0.92f
                     }
                     val ai = CarPhysicsState(
                         id = i + 1,
@@ -292,7 +348,8 @@ class GameEngine(context: Context) {
                         isLocalPlayer = false,
                         isAi = true,
                         isRemote = false,
-                        tuning = VehicleTuning.forAi(skill)
+                        tuning = VehicleTuning.forAiAtTp(aiSpec, aiTp, skill),
+                        skinId = aiSpec.id
                     )
                     ai.resetOnGrid(activeTrack, i + 1)
                     activeCars.add(ai)
@@ -303,6 +360,8 @@ class GameEngine(context: Context) {
             racePhase = if (trackId.isSandbox) RacePhase.RACING else RacePhase.COUNTDOWN
             _racePhase.value = racePhase
             countdownRemainingSec = if (trackId.isSandbox) 0.0 else 3.0
+            lastCountdownBeepInt = -1
+            lastLocalLapSound = 1
             totalRaceElapsedSec = 0.0
             simAccumulatorSec = 0.0
             hudAccumSec = 0f
@@ -340,10 +399,11 @@ class GameEngine(context: Context) {
                 val isLocal = lp.playerId == myPlayerId
                 val isHostOwnedAi = lp.isAi && isHost
                 val isRemote = !isLocal && !isHostOwnedAi
+                val activeSpec = p.activeCarSpec
                 val tuning = when {
-                    isLocal -> VehicleTuning.fromUpgrades(p.upgrades)
-                    lp.isAi -> VehicleTuning.forAi(0.89f + (idx % 3) * 0.035f)
-                    else -> VehicleTuning.fromUpgrades(p.upgrades)
+                    isLocal -> VehicleTuning.fromCarSpecAndUpgrades(activeSpec, p.upgradesFor(activeSpec.id))
+                    lp.isAi -> VehicleTuning.forAiAtTp(activeSpec, p.activeTp, 0.91f + (idx % 3) * 0.03f)
+                    else -> VehicleTuning.fromCarSpecAndUpgrades(activeSpec, p.upgradesFor(activeSpec.id))
                 }
                 val car = CarPhysicsState(
                     id = lp.playerId,
@@ -353,7 +413,9 @@ class GameEngine(context: Context) {
                     isLocalPlayer = isLocal,
                     isAi = isHostOwnedAi,
                     isRemote = isRemote,
-                    tuning = tuning
+                    tuning = tuning,
+                    skinId = if (isLocal) activeSpec.id else CarCatalog.STARTER_CAR_ID,
+                    tintArgb = if (isLocal) p.tintFor(activeSpec.id) else null
                 )
                 car.resetOnGrid(activeTrack, slotMap[lp.playerId] ?: idx)
                 activeCars.add(car)
@@ -487,6 +549,59 @@ class GameEngine(context: Context) {
         }
     }
 
+    fun setGaragePreviewCar(carId: String) {
+        val spec = CarCatalog.getById(carId)
+        if (!spec.isReserved) {
+            _garagePreviewCarId.value = spec.id
+            publishRenderSnapshot()
+        }
+    }
+
+    fun buyCar(carId: String) {
+        scope.launch {
+            val ok = repository.purchaseCar(carId)
+            if (ok) {
+                _garagePreviewCarId.value = carId
+                publishRenderSnapshot()
+            }
+        }
+    }
+
+    fun equipCar(carId: String) {
+        scope.launch {
+            if (repository.selectCar(carId)) {
+                _garagePreviewCarId.value = carId
+                publishRenderSnapshot()
+            }
+        }
+    }
+
+    fun buyCarUpgrade(carId: String, type: CarUpgradeType) {
+        scope.launch {
+            repository.purchaseCarUpgrade(carId, type)
+        }
+    }
+
+    fun downgradeCarUpgrade(carId: String, type: CarUpgradeType) {
+        scope.launch {
+            repository.downgradeCarUpgrade(carId, type)
+        }
+    }
+
+    fun setCarTint(carId: String, tintArgb: Int?) {
+        scope.launch {
+            repository.setCarTint(carId, tintArgb)
+            publishRenderSnapshot()
+        }
+    }
+
+    fun setDevCredits(amount: Int) {
+        if (!_profile.value.devModeUnlocked) return
+        scope.launch {
+            repository.setCredits(amount)
+        }
+    }
+
     fun unlockTrack(trackId: TrackId) {
         scope.launch {
             repository.unlockTrack(trackId)
@@ -517,6 +632,111 @@ class GameEngine(context: Context) {
         }
     }
 
+    fun updateAudioSettings(settings: AudioSettings) {
+        _profile.update { it.copy(audioSettings = settings) }
+        soundManager.applyAudioSettings(settings)
+        scope.launch {
+            repository.updateAudioSettings(settings)
+        }
+    }
+
+    fun updateAssetSettings(settings: AssetSettings) {
+        _profile.update { it.copy(assetSettings = settings) }
+        scope.launch {
+            repository.updateAssetSettings(settings)
+        }
+    }
+
+    fun syncAssetsFromRemote(primaryUrl: String, mirrorUrl: String) {
+        if (_assetSyncState.value is AssetSyncState.Busy) return
+        _assetSyncState.value = AssetSyncState.Busy("Checking manifest...")
+        scope.launch(Dispatchers.IO) {
+            val result = assetPackManager.syncFromManifests(primaryUrl, mirrorUrl) { msg ->
+                _assetSyncState.value = AssetSyncState.Busy(msg)
+            }
+            result.fold(
+                onSuccess = { summary ->
+                    refreshInstalledAssetsSync()
+                    _assetSyncState.value = AssetSyncState.Success(summary)
+                },
+                onFailure = { err ->
+                    _assetSyncState.value = AssetSyncState.Error(err.message ?: "Download failed")
+                }
+            )
+        }
+    }
+
+    fun importAssetPackZip(uri: Uri) {
+        if (_assetSyncState.value is AssetSyncState.Busy) return
+        _assetSyncState.value = AssetSyncState.Busy("Importing local .zip pack...")
+        scope.launch(Dispatchers.IO) {
+            val result = assetPackManager.importPackFromUri(uri) { msg ->
+                _assetSyncState.value = AssetSyncState.Busy(msg)
+            }
+            result.fold(
+                onSuccess = { pack ->
+                    val currentEnabled = _profile.value.assetSettings.enabledPackIds
+                    val nextEnabled = if (currentEnabled.isEmpty()) {
+                        setOf(pack.packId)
+                    } else {
+                        currentEnabled + pack.packId
+                    }
+                    val nextAssetSettings = _profile.value.assetSettings.copy(enabledPackIds = nextEnabled)
+                    _profile.update { it.copy(assetSettings = nextAssetSettings) }
+                    repository.updateAssetSettings(nextAssetSettings)
+                    refreshInstalledAssetsSync()
+                    _assetSyncState.value = AssetSyncState.Success("Imported ${pack.name} (${pack.slotsFound.size} slot(s)).")
+                },
+                onFailure = { err ->
+                    _assetSyncState.value = AssetSyncState.Error(err.message ?: "Import failed")
+                }
+            )
+        }
+    }
+
+    fun setPackEnabled(packId: String, enabled: Boolean) {
+        val installedIds = _installedPacks.value.map { it.packId }.toSet()
+        val current = _profile.value.assetSettings.enabledPackIds.ifEmpty { installedIds }
+        val next = if (enabled) current + packId else current - packId
+        val nextSettings = _profile.value.assetSettings.copy(enabledPackIds = next)
+        _profile.update { it.copy(assetSettings = nextSettings) }
+        lastLoadedEnabledPackKey = next.sorted().joinToString(",")
+        scope.launch(Dispatchers.IO) {
+            repository.updateAssetSettings(nextSettings)
+            refreshInstalledAssetsSync()
+        }
+    }
+
+    fun deleteAssetPack(packId: String) {
+        scope.launch(Dispatchers.IO) {
+            assetPackManager.deletePack(packId)
+            val nextEnabled = _profile.value.assetSettings.enabledPackIds - packId
+            val nextSettings = _profile.value.assetSettings.copy(enabledPackIds = nextEnabled)
+            _profile.update { it.copy(assetSettings = nextSettings) }
+            repository.updateAssetSettings(nextSettings)
+            refreshInstalledAssetsSync()
+            _assetSyncState.value = AssetSyncState.Success("Removed pack '$packId'.")
+        }
+    }
+
+    private fun refreshInstalledAssetsAsync(enabledPackIds: Set<String>) {
+        scope.launch(Dispatchers.IO) {
+            refreshInstalledAssetsSync(enabledPackIds)
+        }
+    }
+
+    private fun refreshInstalledAssetsSync(enabledOverride: Set<String>? = null) {
+        val enabledIds = enabledOverride ?: _profile.value.assetSettings.enabledPackIds
+        val list = assetPackManager.listInstalledPacks(enabledIds)
+        _installedPacks.value = list
+        loadedAssetSnapshot = assetPackManager.loadActiveAssets(enabledIds)
+        _loadedPackCarIds.value = loadedAssetSnapshot.loadedCarIds
+        val cues = assetPackManager.findAudioCueFiles(enabledIds)
+        soundManager.reloadFromCueFiles(cues)
+        soundManager.applyAudioSettings(_profile.value.audioSettings)
+        publishRenderSnapshot()
+    }
+
     fun unlockDevMode(code: String): Boolean {
         val ok = DevModeVerifier.verifyCode(code)
         if (ok) {
@@ -529,9 +749,22 @@ class GameEngine(context: Context) {
     }
 
     fun lockDevMode() {
-        _profile.update { it.copy(devModeUnlocked = false, showTelemetryOverlay = false) }
+        val fallingBack = CarCatalog.getById(_profile.value.selectedCarId).isDevUnlockOnly
+        _profile.update {
+            it.copy(
+                devModeUnlocked = false,
+                showTelemetryOverlay = false,
+                selectedCarId = if (fallingBack) CarCatalog.STARTER_CAR_ID else it.selectedCarId
+            )
+        }
+        if (CarCatalog.getById(_garagePreviewCarId.value).isDevUnlockOnly) {
+            _garagePreviewCarId.value = CarCatalog.STARTER_CAR_ID
+        }
         scope.launch {
             repository.setDevModeUnlocked(false)
+            if (fallingBack) {
+                repository.selectCar(CarCatalog.STARTER_CAR_ID)
+            }
         }
     }
 
@@ -623,11 +856,17 @@ class GameEngine(context: Context) {
             if (frozenByPause) return
 
             if (racePhase == RacePhase.COUNTDOWN) {
+                val ceilNow = kotlin.math.ceil(countdownRemainingSec).toInt().coerceIn(0, 3)
+                if (ceilNow in 1..3 && ceilNow != lastCountdownBeepInt) {
+                    lastCountdownBeepInt = ceilNow
+                    soundManager.playCue(AudioCue.COUNTDOWN_BEEP, volumeScale = 0.85f)
+                }
                 countdownRemainingSec -= dt.toDouble()
                 if (countdownRemainingSec <= 0.0) {
                     countdownRemainingSec = 0.0
                     racePhase = RacePhase.RACING
                     _racePhase.value = racePhase
+                    soundManager.playCue(AudioCue.COUNTDOWN_GO, volumeScale = 0.95f)
                 }
             }
 
@@ -664,15 +903,40 @@ class GameEngine(context: Context) {
                 )
             }
 
+            val localPrevSpeed = localCar?.speedMps() ?: 0f
             VehiclePhysics.resolveCarCollisions(activeCars)
+            if (localCar != null) {
+                val speedDrop = localPrevSpeed - localCar.speedMps()
+                if (speedDrop > 3.5f) {
+                    soundManager.onCollision((speedDrop / 14f).coerceIn(0.25f, 1f))
+                }
+                if (localCar.drifting && localCar.speedMps() > 9f && racePhase == RacePhase.RACING) {
+                    soundManager.onTireScreech((localCar.speedMps() / 36f).coerceIn(0.25f, 0.85f))
+                }
+                if (localCar.lap > lastLocalLapSound) {
+                    lastLocalLapSound = localCar.lap
+                    soundManager.playCue(AudioCue.LAP_COMPLETE, volumeScale = 0.9f)
+                }
+                val speedRatio = (localCar.speedMps() / localCar.tuning.maxForwardSpeedMps.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                soundManager.updateEngineLoop(
+                    speedRatio = speedRatio,
+                    throttle = lastPolledInput.throttle,
+                    isRacing = racePhase == RacePhase.RACING
+                )
+            }
 
             if (!activeTrack.trackId.isSandbox && localCar != null && localCar.finished && !resultRecorded) {
                 resultRecorded = true
                 racePhase = RacePhase.FINISHED
                 _racePhase.value = racePhase
+                soundManager.updateEngineLoop(0f, 0f, isRacing = false)
                 val sorted = sortRaceStandings(activeCars.filter { it.remoteConnected })
                 val place = (sorted.indexOfFirst { it.id == localCar.id } + 1).coerceAtLeast(1)
-                creditsEarnedThisRace = activeTrack.trackId.rewardForPlace(place)
+                creditsEarnedThisRace = CarCatalog.rewardForRace(
+                    trackId = activeTrack.trackId,
+                    place = place,
+                    activeTp = _profile.value.activeTp
+                )
                 finishToRecord = Triple(activeTrack.trackId, place, localCar.bestLapMs to creditsEarnedThisRace)
             }
         }
@@ -740,10 +1004,13 @@ class GameEngine(context: Context) {
                     isLocalPlayer = c.isLocalPlayer,
                     isRemote = c.isRemote,
                     lap = c.lap,
-                    raceProgress = c.raceProgress
+                    raceProgress = c.raceProgress,
+                    skinId = c.skinId,
+                    tintArgb = c.tintArgb
                 )
             }
         }
+        val previewId = _garagePreviewCarId.value
         return RenderSnapshot(
             mode = mode,
             trackId = activeTrack.trackId,
@@ -752,9 +1019,12 @@ class GameEngine(context: Context) {
             cars = carsCopy,
             focusCarId = localCarId,
             garageYawDeg = _garageYawDeg.value,
+            garageCarId = previewId,
+            garageTintArgb = p.tintFor(previewId),
             garageBodyColorArgb = p.bodyColorArgb,
             garageAccentColorArgb = p.accentColorArgb,
-            menuTimeSec = menuTimeSec
+            menuTimeSec = menuTimeSec,
+            assets = loadedAssetSnapshot
         )
     }
 
@@ -884,6 +1154,7 @@ class GameEngine(context: Context) {
 
     fun release() {
         sensorController.stop()
+        soundManager.release()
         lanManager.release()
         scope.cancel()
     }

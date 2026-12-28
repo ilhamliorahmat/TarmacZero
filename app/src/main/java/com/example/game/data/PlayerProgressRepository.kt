@@ -11,7 +11,12 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.game.assets.AssetSettings
+import com.example.game.assets.AudioSettings
+import com.example.game.model.CarCatalog
 import com.example.game.model.CarPalettes
+import com.example.game.model.CarUpgradeLevels
+import com.example.game.model.CarUpgradeType
 import com.example.game.model.ControlScheme
 import com.example.game.model.ControlSettings
 import com.example.game.model.GraphicsSettings
@@ -61,6 +66,20 @@ class PlayerProgressRepository(private val context: Context) {
         val devModeUnlocked = booleanPreferencesKey("dev_mode_unlocked")
         val showTelemetryOverlay = booleanPreferencesKey("dev_show_telemetry")
 
+        // Modular asset packs & audio
+        val assetPrimaryUrl = stringPreferencesKey("asset_primary_manifest_url")
+        val assetMirrorUrl = stringPreferencesKey("asset_mirror_manifest_url")
+        val assetEnabledPacks = stringSetPreferencesKey("asset_enabled_packs")
+        val audioMuted = booleanPreferencesKey("audio_muted")
+        val audioMasterVolume = floatPreferencesKey("audio_master_volume")
+        val audioSfxVolume = floatPreferencesKey("audio_sfx_volume")
+
+        // Car dealership & per-car modifications
+        val unlockedCars = stringSetPreferencesKey("unlocked_cars")
+        val selectedCarId = stringPreferencesKey("selected_car_id")
+        fun carUpgradesKey(carId: String) = stringPreferencesKey("car_upg_$carId")
+        fun carTintKey(carId: String) = intPreferencesKey("car_tint_$carId")
+
         fun bestLapKey(trackId: Int) = longPreferencesKey("best_lap_$trackId")
         fun bestPlaceKey(trackId: Int) = intPreferencesKey("best_place_$trackId")
     }
@@ -94,9 +113,24 @@ class PlayerProgressRepository(private val context: Context) {
             TouchLayout.entries.firstOrNull { it.name == raw }
         } ?: TouchLayout.LEGACY
 
+        val unlockedCars = (prefs[Keys.unlockedCars] ?: setOf(CarCatalog.STARTER_CAR_ID))
+            .toMutableSet()
+            .apply { add(CarCatalog.STARTER_CAR_ID) }
+        val selectedCar = prefs[Keys.selectedCarId] ?: CarCatalog.STARTER_CAR_ID
+        val carUpgradesMap = mutableMapOf<String, CarUpgradeLevels>()
+        val carTintMap = mutableMapOf<String, Int>()
+        CarCatalog.garageCars.forEach { car ->
+            prefs[Keys.carUpgradesKey(car.id)]?.let { raw ->
+                carUpgradesMap[car.id] = CarUpgradeLevels.fromCompactString(raw)
+            }
+            prefs[Keys.carTintKey(car.id)]?.let { argb ->
+                carTintMap[car.id] = argb
+            }
+        }
+
         PlayerProfile(
             driverName = (prefs[Keys.driverName] ?: "Driver 01").ifBlank { "Driver 01" }.take(16),
-            credits = (prefs[Keys.credits] ?: 350).coerceAtLeast(0),
+            credits = (prefs[Keys.credits] ?: 350).coerceIn(0, CarCatalog.MAX_CREDITS_CAP),
             unlockedTrackIds = unlocked,
             bestLapMsByTrack = bestLaps,
             bestPlaceByTrack = bestPlaces,
@@ -108,6 +142,10 @@ class PlayerProgressRepository(private val context: Context) {
                 turbo = (prefs[Keys.turboLevel] ?: 1).coerceIn(1, 5),
                 brakes = (prefs[Keys.brakesLevel] ?: 1).coerceIn(1, 5)
             ),
+            unlockedCarIds = unlockedCars,
+            selectedCarId = selectedCar,
+            carUpgradesById = carUpgradesMap,
+            carTintArgbById = carTintMap,
             steeringSensitivity = sens,
             gamepadDeadzone = dz,
             graphics = GraphicsSettings(
@@ -126,6 +164,16 @@ class PlayerProgressRepository(private val context: Context) {
                 steeringSensitivity = sens,
                 gamepadDeadzone = dz,
                 sensorInvert = prefs[Keys.sensorInvert] ?: false
+            ),
+            assetSettings = AssetSettings(
+                primaryManifestUrl = prefs[Keys.assetPrimaryUrl] ?: "",
+                mirrorManifestUrl = prefs[Keys.assetMirrorUrl] ?: "",
+                enabledPackIds = prefs[Keys.assetEnabledPacks] ?: emptySet()
+            ),
+            audioSettings = AudioSettings(
+                muted = prefs[Keys.audioMuted] ?: false,
+                masterVolume = (prefs[Keys.audioMasterVolume] ?: 0.85f).coerceIn(0f, 1f),
+                sfxVolume = (prefs[Keys.audioSfxVolume] ?: 0.90f).coerceIn(0f, 1f)
             ),
             devModeUnlocked = prefs[Keys.devModeUnlocked] ?: false,
             showTelemetryOverlay = prefs[Keys.showTelemetryOverlay] ?: false
@@ -163,6 +211,109 @@ class PlayerProgressRepository(private val context: Context) {
             }
         }
         return success
+    }
+
+    suspend fun purchaseCar(carId: String): Boolean {
+        val spec = CarCatalog.getById(carId)
+        if (spec.isReserved || spec.isDevUnlockOnly) return false
+        var success = false
+        context.tarmacDataStore.edit { prefs ->
+            val unlocked = (prefs[Keys.unlockedCars] ?: setOf(CarCatalog.STARTER_CAR_ID)).toMutableSet()
+            if (unlocked.contains(spec.id) || spec.priceCredits == 0) {
+                unlocked.add(spec.id)
+                prefs[Keys.unlockedCars] = unlocked
+                prefs[Keys.selectedCarId] = spec.id
+                success = true
+                return@edit
+            }
+            val credits = prefs[Keys.credits] ?: 350
+            if (credits >= spec.priceCredits) {
+                unlocked.add(spec.id)
+                prefs[Keys.unlockedCars] = unlocked
+                prefs[Keys.selectedCarId] = spec.id
+                prefs[Keys.credits] = credits - spec.priceCredits
+                success = true
+            }
+        }
+        return success
+    }
+
+    suspend fun selectCar(carId: String): Boolean {
+        val spec = CarCatalog.getById(carId)
+        if (spec.isReserved) return false
+        var success = false
+        context.tarmacDataStore.edit { prefs ->
+            val unlocked = (prefs[Keys.unlockedCars] ?: setOf(CarCatalog.STARTER_CAR_ID))
+            val devUnlocked = prefs[Keys.devModeUnlocked] ?: false
+            if (CarCatalog.isCarUnlocked(spec, unlocked, devUnlocked)) {
+                prefs[Keys.selectedCarId] = spec.id
+                success = true
+            }
+        }
+        return success
+    }
+
+    suspend fun purchaseCarUpgrade(carId: String, type: CarUpgradeType): Boolean {
+        val spec = CarCatalog.getById(carId)
+        if (spec.isReserved) return false
+        var success = false
+        context.tarmacDataStore.edit { prefs ->
+            val unlocked = prefs[Keys.unlockedCars] ?: setOf(CarCatalog.STARTER_CAR_ID)
+            val devUnlocked = prefs[Keys.devModeUnlocked] ?: false
+            if (!CarCatalog.isCarUnlocked(spec, unlocked, devUnlocked)) return@edit
+            val key = Keys.carUpgradesKey(spec.id)
+            val current = CarUpgradeLevels.fromCompactString(prefs[key])
+            val lv = current.levelOf(type)
+            if (lv >= type.maxLevel) return@edit
+            val cost = CarCatalog.upgradeCost(spec, lv)
+            val credits = prefs[Keys.credits] ?: 350
+            if (credits >= cost) {
+                prefs[key] = current.withLevel(type, lv + 1).toCompactString()
+                prefs[Keys.credits] = credits - cost
+                success = true
+            }
+        }
+        return success
+    }
+
+    /**
+     * Truncated downgrade: drops level by 1 and refunds exactly 25% of that tier's purchase cost.
+     * Re-upgrading requires purchasing the tier again at full price.
+     */
+    suspend fun downgradeCarUpgrade(carId: String, type: CarUpgradeType): Int {
+        val spec = CarCatalog.getById(carId)
+        if (spec.isReserved) return 0
+        var refunded = 0
+        context.tarmacDataStore.edit { prefs ->
+            val key = Keys.carUpgradesKey(spec.id)
+            val current = CarUpgradeLevels.fromCompactString(prefs[key])
+            val lv = current.levelOf(type)
+            if (lv <= 0) return@edit
+            refunded = CarCatalog.downgradeRefund(spec, lv)
+            val credits = prefs[Keys.credits] ?: 350
+            prefs[key] = current.withLevel(type, lv - 1).toCompactString()
+            prefs[Keys.credits] = (credits + refunded).coerceIn(0, CarCatalog.MAX_CREDITS_CAP)
+        }
+        return refunded
+    }
+
+    suspend fun setCarTint(carId: String, tintArgb: Int?) {
+        val spec = CarCatalog.getById(carId)
+        if (spec.isReserved) return
+        context.tarmacDataStore.edit { prefs ->
+            val key = Keys.carTintKey(spec.id)
+            if (tintArgb == null) {
+                prefs.remove(key)
+            } else {
+                prefs[key] = tintArgb
+            }
+        }
+    }
+
+    suspend fun setCredits(amount: Int) {
+        context.tarmacDataStore.edit { prefs ->
+            prefs[Keys.credits] = amount.coerceIn(0, CarCatalog.MAX_CREDITS_CAP)
+        }
     }
 
     suspend fun unlockTrack(trackId: TrackId): Boolean {
@@ -250,6 +401,22 @@ class PlayerProgressRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateAssetSettings(settings: AssetSettings) {
+        context.tarmacDataStore.edit { prefs ->
+            prefs[Keys.assetPrimaryUrl] = settings.primaryManifestUrl.trim()
+            prefs[Keys.assetMirrorUrl] = settings.mirrorManifestUrl.trim()
+            prefs[Keys.assetEnabledPacks] = settings.enabledPackIds
+        }
+    }
+
+    suspend fun updateAudioSettings(settings: AudioSettings) {
+        context.tarmacDataStore.edit { prefs ->
+            prefs[Keys.audioMuted] = settings.muted
+            prefs[Keys.audioMasterVolume] = settings.masterVolume.coerceIn(0f, 1f)
+            prefs[Keys.audioSfxVolume] = settings.sfxVolume.coerceIn(0f, 1f)
+        }
+    }
+
     suspend fun resetCareerProgress() {
         context.tarmacDataStore.edit { prefs ->
             prefs.remove(Keys.driverName)
@@ -261,6 +428,12 @@ class PlayerProgressRepository(private val context: Context) {
             prefs.remove(Keys.tiresLevel)
             prefs.remove(Keys.turboLevel)
             prefs.remove(Keys.brakesLevel)
+            prefs.remove(Keys.unlockedCars)
+            prefs.remove(Keys.selectedCarId)
+            CarCatalog.allCars.forEach { car ->
+                prefs.remove(Keys.carUpgradesKey(car.id))
+                prefs.remove(Keys.carTintKey(car.id))
+            }
             TrackId.careerTracks.forEach { track ->
                 prefs.remove(Keys.bestLapKey(track.id))
                 prefs.remove(Keys.bestPlaceKey(track.id))
