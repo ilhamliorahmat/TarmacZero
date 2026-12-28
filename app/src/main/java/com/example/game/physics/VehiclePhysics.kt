@@ -480,7 +480,7 @@ object VehiclePhysics {
         car.activeSurfaceLabel = if (car.onShortcut && activeShortcut != null) {
             activeShortcut.spec.label
         } else if (offTrackMeters > 0.5f) {
-            "Off-Track (-${car.offTrackPenaltyPct}%)"
+            ""
         } else {
             effectiveSample.surface.displayName
         }

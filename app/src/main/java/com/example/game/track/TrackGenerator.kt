@@ -413,7 +413,7 @@ object TrackGenerator {
         val carFz = kotlin.math.cos(headingYaw)
         val align = carFx * sample.forward.x + carFz * sample.forward.z
         val slopeSin = sample.forward.y * align
-        return (-kotlin.math.asin(slopeSin.coerceIn(-0.45f, 0.45f)))
+        return (-kotlin.math.asin(slopeSin.coerceIn(-0.56f, 0.56f)))
     }
 
     fun isCurvatureSharp(curvature: Float): Boolean = abs(curvature) > 0.025f

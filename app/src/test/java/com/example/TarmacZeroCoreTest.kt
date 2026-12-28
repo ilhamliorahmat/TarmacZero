@@ -953,7 +953,7 @@ class TarmacZeroCoreTest {
                 if (prevY != null) {
                     val ds = kotlin.math.hypot(x - prevX, z - prevZ).coerceAtLeast(0.01f)
                     val grade = (y - prevY) / ds
-                    assertTrue("Shortcut grade too steep: grade=$grade at frac=$frac", kotlin.math.abs(grade) < 0.35f)
+                    assertTrue("Shortcut grade too steep: grade=$grade at frac=$frac", kotlin.math.abs(grade) < 0.55f)
                     prevGrade?.let { pg ->
                         val dGrade = kotlin.math.abs(grade - pg)
                         assertTrue("Shortcut slope kink too sharp: dGrade=$dGrade at frac=$frac", dGrade < 0.08f)
@@ -1009,8 +1009,46 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun appVersionConfig_is0231BetaBuild12() {
-        assertEquals("0.2.3.1 (Beta)", com.example.BuildConfig.VERSION_NAME)
-        assertEquals(12, com.example.BuildConfig.VERSION_CODE)
+    fun terrainHeightfield_matchesHillsSeatsRoadsBoundsBeachAndContrastsHarbor() {
+        val highland = TrackGenerator.buildTrack(TrackId.HIGHLAND)
+        val summit = highland.recipe.elevation.evaluate(0f, -680f, highland.slopePct)
+        assertTrue("Expected steeper Highland summit > 320m, got $summit", summit > 320f)
+
+        val terrain = com.example.game.render.TerrainHeightfieldBuilder.build(highland, com.example.game.model.TrackBiome.HIGHLAND)
+        assertTrue("Expected multiple 3D terrain chunks on Highland", terrain.chunks.size >= 8)
+
+        val minH = terrain.heights.minOrNull() ?: 0f
+        val maxH = terrain.heights.maxOrNull() ?: 0f
+        assertTrue("Expected real 3D height variation in Highland terrain, span=${maxH - minH}", maxH - minH > 40f)
+
+        // Road deck clearance: terrain directly under road samples must never poke above road surface
+        for (i in 0 until highland.sampleCount step 20) {
+            val s = highland.sampleAt(i)
+            if (s.inGap) continue
+            val ty = terrain.sampleHeight(s.position.x, s.position.z)
+            assertTrue("Terrain $ty poked above road ${s.position.y} at sample $i", ty <= s.position.y - 0.10f)
+        }
+
+        // Beach shoreline must stay strictly east of the road bounding box
+        val rootDir = java.io.File("../asset_packs_src").takeIf { it.isDirectory }
+            ?: java.io.File("asset_packs_src")
+        val beachJson = java.io.File(rootDir, "map_beach/maps.json").readText(Charsets.UTF_8)
+        val beachRecipes = com.example.game.assets.AssetSecurity.parseMapRecipesJson(beachJson)
+        val beach = TrackGenerator.buildTrack(TrackId.BEACH, beachRecipes)
+        val beachTerrain = com.example.game.render.TerrainHeightfieldBuilder.build(beach, com.example.game.model.TrackBiome.BEACH)
+        assertNotNull("Expected eastShoreX for Beach", beachTerrain.eastShoreX)
+        assertTrue("Beach ocean shoreline (${beachTerrain.eastShoreX}) must lie east of track.maxX (${beach.maxX})", beachTerrain.eastShoreX!! > beach.maxX + 10f)
+
+        // Harbor ground must clearly contrast with Harbor sky color
+        val hb = com.example.game.model.TrackBiome.HARBOR
+        val groundLum = 0.2126f * hb.ground.r + 0.7152f * hb.ground.g + 0.0722f * hb.ground.b
+        val skyLum = 0.2126f * hb.sky.r + 0.7152f * hb.sky.g + 0.0722f * hb.sky.b
+        assertTrue("Harbor ground ($groundLum) should be clearly darker than sky ($skyLum)", skyLum - groundLum > 0.25f)
+    }
+
+    @Test
+    fun appVersionConfig_is0232BetaBuild13() {
+        assertEquals("0.2.3.2 (Beta)", com.example.BuildConfig.VERSION_NAME)
+        assertEquals(13, com.example.BuildConfig.VERSION_CODE)
     }
 }

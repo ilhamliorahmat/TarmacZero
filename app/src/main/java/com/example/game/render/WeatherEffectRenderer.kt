@@ -16,14 +16,14 @@ class WeatherEffectRenderer {
     private var vboId: Int = 0
 
     private val seeds = FloatArray(MAX_PARTICLES * 3)
-    private var vertexData = FloatArray(MAX_PARTICLES * 6 * 3)
+    // 4 floats per vertex: x, y, z, alpha (up to 12 vertices per particle for soft tapered fans)
+    private var vertexData = FloatArray(MAX_PARTICLES * 12 * FLOATS_PER_VERTEX)
     private var floatBuffer: FloatBuffer = ByteBuffer
         .allocateDirect(vertexData.size * 4)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
 
     init {
-        // Deterministic pseudo-random offsets in [0, 1)
         var s = 0x51A7C0DE
         fun nextFloat(): Float {
             s = s * 1664525 + 1013904223
@@ -38,19 +38,22 @@ class WeatherEffectRenderer {
         release()
         val vertSrc = """
             #version 300 es
-            layout(location = 0) in vec3 aPos;
+            layout(location = 0) in vec4 aPosAlpha;
             uniform mat4 uVpMatrix;
+            out float vAlpha;
             void main() {
-                gl_Position = uVpMatrix * vec4(aPos, 1.0);
+                gl_Position = uVpMatrix * vec4(aPosAlpha.xyz, 1.0);
+                vAlpha = aPosAlpha.w;
             }
         """.trimIndent()
         val fragSrc = """
             #version 300 es
             precision mediump float;
             uniform vec4 uColor;
+            in float vAlpha;
             out vec4 fragColor;
             void main() {
-                fragColor = uColor;
+                fragColor = vec4(uColor.rgb, uColor.a * vAlpha);
             }
         """.trimIndent()
 
@@ -85,7 +88,7 @@ class WeatherEffectRenderer {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vboId)
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertexData.size * 4, null, GLES30.GL_DYNAMIC_DRAW)
         GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 3 * 4, 0)
+        GLES30.glVertexAttribPointer(0, FLOATS_PER_VERTEX, GLES30.GL_FLOAT, false, FLOATS_PER_VERTEX * 4, 0)
         GLES30.glBindVertexArray(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
     }
@@ -109,49 +112,49 @@ class WeatherEffectRenderer {
 
         when (weather) {
             TrackWeather.LIGHT_RAIN -> {
-                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 140, fallSpeed = 28f, windX = -3.8f, lineLen = 1.15f)
+                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 140, fallSpeed = 28f, windX = -4.2f, lineLen = 1.30f)
                 drawMode = GLES30.GL_LINES
-                r = 0.78f; g = 0.87f; b = 0.96f; a = 0.44f
+                r = 0.80f; g = 0.88f; b = 0.96f; a = 0.42f
             }
             TrackWeather.MONSOON -> {
-                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 160, fallSpeed = 36f, windX = -7.5f, lineLen = 1.55f)
+                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 160, fallSpeed = 36f, windX = -8.4f, lineLen = 1.75f)
                 drawMode = GLES30.GL_LINES
-                r = 0.72f; g = 0.85f; b = 0.92f; a = 0.56f
+                r = 0.74f; g = 0.86f; b = 0.93f; a = 0.54f
             }
             TrackWeather.NIGHT_RAIN -> {
-                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 155, fallSpeed = 31f, windX = -4.2f, lineLen = 1.35f)
+                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 155, fallSpeed = 31f, windX = -4.8f, lineLen = 1.50f)
                 drawMode = GLES30.GL_LINES
-                r = 0.74f; g = 0.84f; b = 0.98f; a = 0.46f
+                r = 0.76f; g = 0.85f; b = 0.99f; a = 0.44f
             }
             TrackWeather.SNOWFALL -> {
-                vertexCount = fillSnowQuads(camX, camY, camZ, timeSec)
+                vertexCount = fillSoftSnowDiamonds(camX, camY, camZ, timeSec)
                 drawMode = GLES30.GL_TRIANGLES
-                r = 0.94f; g = 0.97f; b = 1.00f; a = 0.78f
+                r = 0.95f; g = 0.98f; b = 1.00f; a = 0.76f
             }
             TrackWeather.DUST_WIND -> {
-                vertexCount = fillDustStreaks(camX, camY, camZ, timeSec, count = 95, speedScale = 1.0f)
+                vertexCount = fillDustStreaks(camX, camY, camZ, timeSec, count = 100, speedScale = 1.05f)
                 drawMode = GLES30.GL_LINES
-                r = 0.90f; g = 0.74f; b = 0.52f; a = 0.36f
+                r = 0.90f; g = 0.75f; b = 0.54f; a = 0.34f
             }
             TrackWeather.SANDSTORM -> {
-                vertexCount = fillDustStreaks(camX, camY, camZ, timeSec, count = 150, speedScale = 1.65f)
+                vertexCount = fillDustStreaks(camX, camY, camZ, timeSec, count = 155, speedScale = 1.7f)
                 drawMode = GLES30.GL_LINES
-                r = 0.86f; g = 0.67f; b = 0.38f; a = 0.48f
+                r = 0.87f; g = 0.68f; b = 0.40f; a = 0.44f
             }
             TrackWeather.MIST -> {
-                vertexCount = fillMistWisps(camX, camY, camZ, timeSec)
+                vertexCount = fillSoftWindRibbons(camX, camY, camZ, timeSec, count = 42, speed = 2.6f, halfLen = 7.5f, halfThick = 0.95f)
                 drawMode = GLES30.GL_TRIANGLES
-                r = 0.80f; g = 0.84f; b = 0.90f; a = 0.14f
+                r = 0.84f; g = 0.88f; b = 0.93f; a = 0.16f
             }
             TrackWeather.SEA_SPRAY -> {
-                vertexCount = fillMistWisps(camX, camY, camZ, timeSec)
+                vertexCount = fillSoftWindRibbons(camX, camY, camZ, timeSec, count = 40, speed = 3.8f, halfLen = 8.0f, halfThick = 0.82f)
                 drawMode = GLES30.GL_TRIANGLES
-                r = 0.82f; g = 0.94f; b = 0.98f; a = 0.12f
+                r = 0.84f; g = 0.94f; b = 0.99f; a = 0.13f
             }
             TrackWeather.HARBOR_HAZE -> {
-                vertexCount = fillMistWisps(camX, camY, camZ, timeSec)
+                vertexCount = fillSoftWindRibbons(camX, camY, camZ, timeSec, count = 38, speed = 2.1f, halfLen = 7.8f, halfThick = 0.90f)
                 drawMode = GLES30.GL_TRIANGLES
-                r = 0.92f; g = 0.80f; b = 0.66f; a = 0.12f
+                r = 0.90f; g = 0.84f; b = 0.74f; a = 0.13f
             }
             TrackWeather.CLEAR -> return
         }
@@ -159,7 +162,7 @@ class WeatherEffectRenderer {
         if (vertexCount <= 0) return
 
         floatBuffer.clear()
-        floatBuffer.put(vertexData, 0, vertexCount * 3)
+        floatBuffer.put(vertexData, 0, vertexCount * FLOATS_PER_VERTEX)
         floatBuffer.flip()
 
         GLES30.glEnable(GLES30.GL_BLEND)
@@ -173,7 +176,7 @@ class WeatherEffectRenderer {
 
         GLES30.glBindVertexArray(vaoId)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vboId)
-        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, vertexCount * 3 * 4, floatBuffer)
+        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, vertexCount * FLOATS_PER_VERTEX * 4, floatBuffer)
         GLES30.glDrawArrays(drawMode, 0, vertexCount)
         GLES30.glBindVertexArray(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
@@ -191,15 +194,24 @@ class WeatherEffectRenderer {
         return base + v
     }
 
+    private fun putVert(idx: Int, x: Float, y: Float, z: Float, alpha: Float): Int {
+        var o = idx
+        vertexData[o++] = x
+        vertexData[o++] = y
+        vertexData[o++] = z
+        vertexData[o++] = alpha
+        return o
+    }
+
     private fun fillRainLines(
         camX: Float,
         camY: Float,
         camZ: Float,
         timeSec: Float,
-        count: Int = 140,
-        fallSpeed: Float = 28f,
-        windX: Float = -3.8f,
-        lineLen: Float = 1.15f
+        count: Int,
+        fallSpeed: Float,
+        windX: Float,
+        lineLen: Float
     ): Int {
         val safeCount = count.coerceIn(1, MAX_PARTICLES)
         val spanXZ = 46f
@@ -211,19 +223,16 @@ class WeatherEffectRenderer {
             val sz = seeds[i * 3 + 2] * spanXZ
             val x = wrap(camX, sx + timeSec * windX, spanXZ)
             val y = wrap(camY + 4f, sy - timeSec * fallSpeed, spanY)
-            val z = wrap(camZ, sz + timeSec * 1.4f, spanXZ)
-            vertexData[idx++] = x
-            vertexData[idx++] = y
-            vertexData[idx++] = z
-            vertexData[idx++] = x + windX * 0.045f
-            vertexData[idx++] = y + lineLen
-            vertexData[idx++] = z + 0.06f
+            val z = wrap(camZ, sz + timeSec * 1.6f, spanXZ)
+            // Bright raindrop head fading softly to 0 alpha at trailing tail
+            idx = putVert(idx, x, y, z, 1.0f)
+            idx = putVert(idx, x - windX * 0.055f, y + lineLen, z - 0.08f, 0.0f)
         }
         return safeCount * 2
     }
 
-    private fun fillSnowQuads(camX: Float, camY: Float, camZ: Float, timeSec: Float): Int {
-        val count = 130
+    private fun fillSoftSnowDiamonds(camX: Float, camY: Float, camZ: Float, timeSec: Float): Int {
+        val count = 125
         val spanXZ = 44f
         val spanY = 20f
         var idx = 0
@@ -231,21 +240,14 @@ class WeatherEffectRenderer {
             val sx = seeds[i * 3] * spanXZ
             val sy = seeds[i * 3 + 1] * spanY
             val sz = seeds[i * 3 + 2] * spanXZ
-            val drift = sin(timeSec * 1.4f + i * 0.7f) * 1.4f
-            val x = wrap(camX, sx + drift + timeSec * 1.1f, spanXZ)
+            val drift = sin(timeSec * 1.4f + i * 0.7f) * 1.6f
+            val x = wrap(camX, sx + drift + timeSec * 1.2f, spanXZ)
             val y = wrap(camY + 3f, sy - timeSec * (2.6f + (i % 4) * 0.45f), spanY)
-            val z = wrap(camZ, sz + cos(timeSec * 1.1f + i * 0.5f) * 1.1f, spanXZ)
-            val szHalf = 0.07f + (i % 3) * 0.025f
-
-            vertexData[idx++] = x - szHalf; vertexData[idx++] = y - szHalf; vertexData[idx++] = z
-            vertexData[idx++] = x + szHalf; vertexData[idx++] = y - szHalf; vertexData[idx++] = z
-            vertexData[idx++] = x + szHalf; vertexData[idx++] = y + szHalf; vertexData[idx++] = z
-
-            vertexData[idx++] = x - szHalf; vertexData[idx++] = y - szHalf; vertexData[idx++] = z
-            vertexData[idx++] = x + szHalf; vertexData[idx++] = y + szHalf; vertexData[idx++] = z
-            vertexData[idx++] = x - szHalf; vertexData[idx++] = y + szHalf; vertexData[idx++] = z
+            val z = wrap(camZ, sz + cos(timeSec * 1.1f + i * 0.5f) * 1.2f, spanXZ)
+            val r = 0.11f + (i % 3) * 0.035f
+            idx = emitSoftFan(idx, x, y, z, r, r, 0f)
         }
-        return count * 6
+        return count * 12
     }
 
     private fun fillDustStreaks(
@@ -253,8 +255,8 @@ class WeatherEffectRenderer {
         camY: Float,
         camZ: Float,
         timeSec: Float,
-        count: Int = 95,
-        speedScale: Float = 1.0f
+        count: Int,
+        speedScale: Float
     ): Int {
         val safeCount = count.coerceIn(1, MAX_PARTICLES)
         val spanXZ = 56f
@@ -267,41 +269,60 @@ class WeatherEffectRenderer {
             val x = wrap(camX, sx + timeSec * (11.5f + (i % 5) * 1.8f) * speedScale, spanXZ)
             val y = wrap(camY - 0.8f, sy + sin(timeSec * 0.9f + i) * 0.6f, spanY)
             val z = wrap(camZ, sz + timeSec * 4.2f * speedScale, spanXZ)
-            val len = (1.6f + (i % 4) * 0.45f) * speedScale.coerceAtLeast(0.8f)
-            vertexData[idx++] = x
-            vertexData[idx++] = y
-            vertexData[idx++] = z
-            vertexData[idx++] = x + len
-            vertexData[idx++] = y + 0.08f
-            vertexData[idx++] = z + len * 0.36f
+            val len = (2.1f + (i % 4) * 0.55f) * speedScale.coerceAtLeast(0.8f)
+            // Soft wind-streaked grit fading out completely at tail
+            idx = putVert(idx, x, y, z, 0.9f)
+            idx = putVert(idx, x - len, y + 0.06f, z - len * 0.36f, 0.0f)
         }
         return safeCount * 2
     }
 
-    private fun fillMistWisps(camX: Float, camY: Float, camZ: Float, timeSec: Float): Int {
-        val count = 24
-        val spanXZ = 84f
-        val spanY = 10f
+    /**
+     * Replaces hard-edged flat mist boxes with elongated soft wind-streaked diamond fans
+     * whose core fades smoothly to zero alpha along every edge and tip.
+     */
+    private fun fillSoftWindRibbons(
+        camX: Float,
+        camY: Float,
+        camZ: Float,
+        timeSec: Float,
+        count: Int,
+        speed: Float,
+        halfLen: Float,
+        halfThick: Float
+    ): Int {
+        val safeCount = count.coerceIn(1, MAX_PARTICLES)
+        val spanXZ = 86f
+        val spanY = 11f
         var idx = 0
-        for (i in 0 until count) {
+        for (i in 0 until safeCount) {
             val sx = seeds[i * 3] * spanXZ
             val sy = seeds[i * 3 + 1] * spanY
             val sz = seeds[i * 3 + 2] * spanXZ
-            val x = wrap(camX, sx + timeSec * (1.8f + (i % 3) * 0.5f), spanXZ)
-            val y = wrap(camY - 0.4f, sy, spanY)
-            val z = wrap(camZ, sz + cos(timeSec * 0.35f + i) * 2.0f, spanXZ)
-            val hw = 4.5f + (i % 4) * 1.2f
-            val hh = 1.2f + (i % 3) * 0.4f
-
-            vertexData[idx++] = x - hw; vertexData[idx++] = y - hh; vertexData[idx++] = z
-            vertexData[idx++] = x + hw; vertexData[idx++] = y - hh; vertexData[idx++] = z
-            vertexData[idx++] = x + hw; vertexData[idx++] = y + hh; vertexData[idx++] = z
-
-            vertexData[idx++] = x - hw; vertexData[idx++] = y - hh; vertexData[idx++] = z
-            vertexData[idx++] = x + hw; vertexData[idx++] = y + hh; vertexData[idx++] = z
-            vertexData[idx++] = x - hw; vertexData[idx++] = y + hh; vertexData[idx++] = z
+            val x = wrap(camX, sx + timeSec * (speed + (i % 4) * 0.55f), spanXZ)
+            val y = wrap(camY - 0.2f, sy + sin(timeSec * 0.4f + i) * 0.35f, spanY)
+            val z = wrap(camZ, sz + timeSec * 0.6f + cos(timeSec * 0.35f + i) * 1.8f, spanXZ)
+            val len = halfLen * (0.75f + (i % 5) * 0.16f)
+            val thick = halfThick * (0.65f + (i % 3) * 0.22f)
+            val tiltZ = (seeds[i * 3 + 2] - 0.5f) * len * 0.45f
+            idx = emitSoftFan(idx, x, y, z, len, thick, tiltZ)
         }
-        return count * 6
+        return safeCount * 12
+    }
+
+    private fun emitSoftFan(idx: Int, cx: Float, cy: Float, cz: Float, hx: Float, hy: Float, hz: Float): Int {
+        var o = idx
+        // 4 triangles sharing opaque-weight center (alpha=1) with 4 zero-alpha outer tips
+        val lx = cx - hx; val ly = cy - hy * 0.12f; val lz = cz - hz
+        val rx = cx + hx; val ry = cy + hy * 0.12f; val rz = cz + hz
+        val tx = cx; val ty = cy + hy; val tz = cz
+        val bx = cx; val by = cy - hy; val bz = cz
+
+        o = putVert(o, cx, cy, cz, 1f); o = putVert(o, rx, ry, rz, 0f); o = putVert(o, tx, ty, tz, 0f)
+        o = putVert(o, cx, cy, cz, 1f); o = putVert(o, tx, ty, tz, 0f); o = putVert(o, lx, ly, lz, 0f)
+        o = putVert(o, cx, cy, cz, 1f); o = putVert(o, lx, ly, lz, 0f); o = putVert(o, bx, by, bz, 0f)
+        o = putVert(o, cx, cy, cz, 1f); o = putVert(o, bx, by, bz, 0f); o = putVert(o, rx, ry, rz, 0f)
+        return o
     }
 
     private fun compileShader(type: Int, src: String): Int {
@@ -334,5 +355,6 @@ class WeatherEffectRenderer {
 
     companion object {
         private const val MAX_PARTICLES = 160
+        private const val FLOATS_PER_VERTEX = 4
     }
 }

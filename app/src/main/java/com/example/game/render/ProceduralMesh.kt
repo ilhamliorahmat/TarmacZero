@@ -591,6 +591,7 @@ class TrackMeshBundle(
     val mainChunks: List<TrackChunk>,
     val roadChunks: List<TrackChunk>,
     val buildingChunks: List<TrackChunk>,
+    val terrainChunks: List<TrackChunk>,
     val groundMesh: GlMesh,
     val horizonRingMesh: GlMesh,
     val treeFallbackMesh: GlMesh,
@@ -606,6 +607,7 @@ class TrackMeshBundle(
         mainChunks.forEach { it.release() }
         roadChunks.forEach { it.release() }
         buildingChunks.forEach { it.release() }
+        terrainChunks.forEach { it.release() }
         groundMesh.release()
         horizonRingMesh.release()
         treeFallbackMesh.release()
@@ -748,6 +750,10 @@ object ProceduralGeometryFactory {
 
     fun buildTrackMesh(track: TrackDefinition, biome: TrackBiome = track.trackId.defaultBiome): TrackMeshBundle {
         val groundMb = MeshBuilder(128)
+        val builtTerrain = TerrainHeightfieldBuilder.build(track, biome)
+        val terrainChunks = builtTerrain.chunks.map {
+            TrackChunk(it.centerX, it.centerZ, it.radius, GlMesh(it.vertices))
+        }
         val propAnchors = mutableListOf<PropAnchor>()
         val lampPosList = ArrayList<Float>(512)
         val n = track.sampleCount
@@ -962,16 +968,18 @@ object ProceduralGeometryFactory {
                 }
             }
 
-            // Dense two-belt trackside scenery + alternating streetlights
+            // Dense two-belt trackside scenery + alternating streetlights grounded on terrain heightfield
             val nearStartStraight = i < 8 || i > n - 8
             if (!nearStartStraight && i % treeStep == 0) {
                 val side = if ((i / treeStep) % 2 == 0) 1f else -1f
                 val dist = rw + 6.2f + ((i * 17) % 7) * 1.1f
-                val pos = s0.position + s0.right * (side * dist) - Vec3(0f, 0.35f, 0f)
-                if (isEndurance || hasRoadClearance(pos, i, propClearance, track)) {
+                val pos = s0.position + s0.right * (side * dist)
+                val shoreBlocked = builtTerrain.eastShoreX != null && pos.x > builtTerrain.eastShoreX - 5f
+                if (!shoreBlocked && (isEndurance || hasRoadClearance(pos, i, propClearance, track))) {
+                    val seatedY = builtTerrain.sampleHeight(pos.x, pos.z) - 0.15f
                     val yaw = ((i * 53) % 360).toFloat()
                     if ((isArid || isTundra) && (i / treeStep) % 3 == 2) {
-                        propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, yaw, if (isTundra) 1.25f else 1.05f))
+                        propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, seatedY, pos.z, yaw, if (isTundra) 1.25f else 1.05f))
                     } else {
                         val scale = when {
                             isForest -> 1.05f + ((i * 7) % 4) * 0.14f
@@ -980,16 +988,18 @@ object ProceduralGeometryFactory {
                             isCoastal -> 1.05f
                             else -> 0.95f + ((i * 11) % 3) * 0.1f
                         }
-                        propAnchors.add(PropAnchor(AssetSlot.TREE, pos.x, pos.y, pos.z, yaw, scale))
+                        propAnchors.add(PropAnchor(AssetSlot.TREE, pos.x, seatedY, pos.z, yaw, scale))
                     }
                 }
             }
 
             if (!nearStartStraight && i % rockStep == 1 % rockStep) {
                 val side = if ((i / rockStep) % 2 == 0) -1f else 1f
-                val pos = s0.position + s0.right * (side * (rw + 10.5f + ((i * 13) % 5) * 1.5f)) - Vec3(0f, 0.55f, 0f)
-                if (isEndurance || hasRoadClearance(pos, i, propClearance + 2.0f, track)) {
-                    propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, ((i * 37) % 360).toFloat(), 1.15f + ((i * 3) % 3) * 0.25f))
+                val pos = s0.position + s0.right * (side * (rw + 10.5f + ((i * 13) % 5) * 1.5f))
+                val shoreBlocked = builtTerrain.eastShoreX != null && pos.x > builtTerrain.eastShoreX - 5f
+                if (!shoreBlocked && (isEndurance || hasRoadClearance(pos, i, propClearance + 2.0f, track))) {
+                    val seatedY = builtTerrain.sampleHeight(pos.x, pos.z) - 0.25f
+                    propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, seatedY, pos.z, ((i * 37) % 360).toFloat(), 1.15f + ((i * 3) % 3) * 0.25f))
                 }
             }
 
@@ -1053,12 +1063,21 @@ object ProceduralGeometryFactory {
             }
         }
         flushChunk()
-        WorldLandmarkBuilder.emitWorldFeatures(track, biome, mainChunks, buildingChunks)
+        WorldLandmarkBuilder.emitWorldFeatures(
+            track = track,
+            biome = biome,
+            staticChunksOut = mainChunks,
+            buildingChunksOut = buildingChunks,
+            terrainHeightAt = builtTerrain::sampleHeight,
+            eastShoreX = builtTerrain.eastShoreX,
+            oceanY = builtTerrain.oceanY
+        )
 
         val cx = if (isLargeLoop) 0f else (track.minX + track.maxX) * 0.5f
         val cz = if (isLargeLoop) 0f else (track.minZ + track.maxZ) * 0.5f
+        // Deep safety floor far beneath hills solely to prevent void leaks beyond the horizon ring
         val floorHalf = if (isLargeLoop) 1050f else maxOf(620f, halfSpan * 2.4f)
-        val groundY = if (track.recipe.hasHills) -4.2f else track.recipe.elevation.baseOffset - 0.8f
+        val groundY = if (track.recipe.hasHills) -45f else track.recipe.elevation.baseOffset - 1.2f
         val g = biome.ground
         val uvRepeat = floorHalf / 14f
         groundMb.addQuadUv(
@@ -1070,7 +1089,7 @@ object ProceduralGeometryFactory {
             0f, uvRepeat,
             uvRepeat, uvRepeat,
             uvRepeat, 0f,
-            g.r, g.g, g.b
+            g.r * 0.90f, g.g * 0.90f, g.b * 0.90f
         )
 
         // Separate low-poly distant mountain/hill ring (camera-centered on huge loops)
@@ -1155,13 +1174,13 @@ object ProceduralGeometryFactory {
             }
         }
 
-        // Faceted multi-stone boulder cluster
+        // Faceted multi-stone boulder cluster with deeply buried roots so slopes never show under-gaps
         val rockMb = MeshBuilder(768)
         val mA = biome.mountainA
         val mB = biome.mountainB
-        rockMb.addFoliagePuff(0f, 0.95f, 0f, 1.85f, 1.35f, 1.55f, mA.r, mA.g, mA.b, 6)
-        rockMb.addFoliagePuff(1.15f, 0.62f, 0.65f, 1.10f, 0.85f, 0.95f, mB.r * 1.05f, mB.g * 1.04f, mB.b * 1.02f, 5)
-        rockMb.addFoliagePuff(-0.95f, 0.50f, -0.55f, 0.95f, 0.72f, 0.88f, mA.r * 0.88f, mA.g * 0.88f, mA.b * 0.90f, 5)
+        rockMb.addFoliagePuff(0f, 0.35f, 0f, 1.85f, 1.55f, 1.55f, mA.r, mA.g, mA.b, 6)
+        rockMb.addFoliagePuff(1.15f, 0.15f, 0.65f, 1.15f, 1.05f, 0.95f, mB.r * 1.05f, mB.g * 1.04f, mB.b * 1.02f, 5)
+        rockMb.addFoliagePuff(-0.95f, 0.08f, -0.55f, 0.98f, 0.92f, 0.90f, mA.r * 0.88f, mA.g * 0.88f, mA.b * 0.90f, 5)
 
         // Bright emissive streetlight mast (alpha = 0f marks glowing luminaire housing)
         val pylonMb = MeshBuilder(512)
@@ -1170,7 +1189,7 @@ object ProceduralGeometryFactory {
         pylonMb.addBox(-1.35f, 6.42f, 0f, 1.35f, 0.26f, 0.60f, biome.pylonLamp.r, biome.pylonLamp.g, biome.pylonLamp.b, a = 0f)
 
         val standMb = MeshBuilder(1024)
-        standMb.addBox(0f, 0.9f, 0f, 5.8f, 1.8f, 26f, 0.26f, 0.29f, 0.34f)
+        standMb.addBox(0f, -0.1f, 0f, 5.8f, 3.8f, 26f, 0.26f, 0.29f, 0.34f)
         standMb.addBox(-1.1f, 2.2f, 0f, 3.8f, 1.4f, 26f, 0.36f, 0.39f, 0.44f)
         standMb.addBox(-2.0f, 3.4f, 0f, 2.2f, 1.2f, 26f, biome.gantryAccent.r * 0.85f, biome.gantryAccent.g * 0.85f, biome.gantryAccent.b * 0.85f)
         standMb.addBox(-3.0f, 4.4f, 0f, 0.45f, 7.2f, 26.4f, 0.18f, 0.21f, 0.25f)
@@ -1181,6 +1200,7 @@ object ProceduralGeometryFactory {
             mainChunks = mainChunks,
             roadChunks = roadChunks,
             buildingChunks = buildingChunks,
+            terrainChunks = terrainChunks,
             groundMesh = GlMesh(groundMb.toFloatArray()),
             horizonRingMesh = GlMesh(ringMb.toFloatArray()),
             treeFallbackMesh = GlMesh(treeMb.toFloatArray()),

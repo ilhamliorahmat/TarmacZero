@@ -472,8 +472,25 @@ class GlRaceRenderer(
             )
         }
 
-        // Ground slab (snapped in UV-tile multiples around camera on huge loops so texture never swims)
+        // Distance-culled chunked 3D heightfield terrain (seamless across road edges & hills)
         val groundTex = importedAssets?.textures?.get(AssetSlot.GROUND_TEX) ?: proceduralTextures?.groundFor(biome)
+        Matrix.setIdentityM(modelMatrix, 0)
+        for (chunk in trackBundle.terrainChunks) {
+            val dx = chunk.centerX - camPosX
+            val dz = chunk.centerZ - camPosZ
+            val limit = chunkFar + chunk.radius
+            if (dx * dx + dz * dz > limit * limit) continue
+            drawMesh(
+                s,
+                chunk.mesh,
+                modelMatrix,
+                tintArgb = null,
+                brakeGlow = 0f,
+                texture = groundTex,
+                roughness = 0.88f
+            )
+        }
+        // Deep safety floor far beneath hills so outer horizon stays solid
         Matrix.setIdentityM(modelMatrix, 0)
         if (trackBundle.isLargeLoop) {
             val tile = 28f
@@ -488,7 +505,7 @@ class GlRaceRenderer(
             tintArgb = null,
             brakeGlow = 0f,
             texture = groundTex,
-            roughness = 0.88f
+            roughness = 0.92f
         )
 
         Matrix.setIdentityM(modelMatrix, 0)

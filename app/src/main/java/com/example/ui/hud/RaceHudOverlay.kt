@@ -416,7 +416,8 @@ fun RaceHudOverlay(
                         }
                     }
                 }
-                if (hud.activeSurfaceLabel.isNotBlank()) {
+                val showOffTrackBadge = hud.offTrackMeters > 0.5f && hud.offTrackPenaltyPct > 0
+                if (hud.activeSurfaceLabel.isNotBlank() && !showOffTrackBadge) {
                     Text(
                         text = hud.activeSurfaceLabel.uppercase(),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp),

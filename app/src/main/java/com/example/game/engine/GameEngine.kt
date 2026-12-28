@@ -1424,6 +1424,7 @@ class GameEngine(context: Context) {
             RaceHudSnapshot(
                 phase = racePhase,
                 trackId = activeTrack.trackId,
+                weather = activeTrack.trackId.weather,
                 isSandbox = activeTrack.trackId.isSandbox,
                 isLanRace = isLanRace,
                 countdownValue = countdownDisplay,

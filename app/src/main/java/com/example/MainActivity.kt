@@ -450,6 +450,10 @@ private fun TarmacZeroApp(
 private fun RaceScreenOverlay(gameEngine: GameEngine) {
     val hud by gameEngine.hud.collectAsStateWithLifecycle()
     val mapRecipesById by gameEngine.mapRecipesById.collectAsStateWithLifecycle()
+    com.example.ui.hud.CameraLensWeatherOverlay(
+        weather = hud.weather,
+        speedRatio = (hud.speedKmh.toFloat() / hud.maxSpeedKmh.coerceAtLeast(1)).coerceIn(0f, 1f)
+    )
     RaceHudOverlay(
         hud = hud,
         inputManager = gameEngine.inputManager,

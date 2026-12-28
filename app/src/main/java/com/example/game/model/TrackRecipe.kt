@@ -181,39 +181,39 @@ data class ElevationProfile(
         val raw = when (kind) {
             ElevationKind.FLAT -> baseOffset.toDouble()
             ElevationKind.HIGHLAND -> {
-                val mainSummit = 245.0 * exp(-((zd + 1020.0) * (zd + 1020.0)) / (2.0 * 560.0 * 560.0))
-                val eastRidge = 64.0 * exp(-(((xd - 540.0) * (xd - 540.0)) / (2.0 * 430.0 * 430.0) + ((zd + 240.0) * (zd + 240.0)) / (2.0 * 460.0 * 460.0)))
-                val westShoulder = 48.0 * exp(-(((xd + 520.0) * (xd + 520.0)) / (2.0 * 420.0 * 420.0) + ((zd - 140.0) * (zd - 140.0)) / (2.0 * 450.0 * 450.0)))
-                val wave = sin(xd * 0.0028) * 10.0 + cos(zd * 0.0031) * 9.0 + sin((xd - zd) * 0.0018) * 6.0
+                val mainSummit = 375.0 * exp(-((zd + 1000.0) * (zd + 1000.0)) / (2.0 * 480.0 * 480.0))
+                val eastRidge = 102.0 * exp(-(((xd - 530.0) * (xd - 530.0)) / (2.0 * 370.0 * 370.0) + ((zd + 240.0) * (zd + 240.0)) / (2.0 * 400.0 * 400.0)))
+                val westShoulder = 78.0 * exp(-(((xd + 510.0) * (xd + 510.0)) / (2.0 * 370.0 * 370.0) + ((zd - 140.0) * (zd - 140.0)) / (2.0 * 390.0 * 390.0)))
+                val wave = sin(xd * 0.0031) * 16.0 + cos(zd * 0.0034) * 14.0 + sin((xd - zd) * 0.0020) * 9.5
                 (mainSummit + eastRidge + westShoulder + wave) * s
             }
             ElevationKind.MESA -> {
-                val plateau = 240.0 * smoothstepD(420.0, -760.0, zd)
-                val northRim = 44.0 * exp(-((zd + 1060.0) * (zd + 1060.0)) / (2.0 * 480.0 * 480.0))
-                val canyonShelf = 32.0 * exp(-(((xd - 400.0) * (xd - 400.0)) / (2.0 * 400.0 * 400.0) + ((zd - 340.0) * (zd - 340.0)) / (2.0 * 420.0 * 420.0)))
-                val wave = sin(xd * 0.0025) * 7.5 + cos(zd * 0.0028) * 6.5
+                val plateau = 365.0 * smoothstepD(380.0, -640.0, zd)
+                val northRim = 72.0 * exp(-((zd + 1040.0) * (zd + 1040.0)) / (2.0 * 410.0 * 410.0))
+                val canyonShelf = 52.0 * exp(-(((xd - 400.0) * (xd - 400.0)) / (2.0 * 350.0 * 350.0) + ((zd - 340.0) * (zd - 340.0)) / (2.0 * 370.0 * 370.0)))
+                val wave = sin(xd * 0.0028) * 11.5 + cos(zd * 0.0031) * 10.0
                 (plateau + northRim + canyonShelf + wave) * s
             }
             ElevationKind.JUNGLE -> {
-                val ridge1 = 210.0 * exp(-((zd + 920.0) * (zd + 920.0)) / (2.0 * 560.0 * 560.0))
-                val ridge2 = 95.0 * exp(-(((xd + 560.0) * (xd + 560.0)) / (2.0 * 440.0 * 440.0) + ((zd - 220.0) * (zd - 220.0)) / (2.0 * 520.0 * 520.0)))
-                val wave = sin(xd * 0.0024) * 14.0 + cos(zd * 0.0028) * 12.0
-                (ridge1 + ridge2 + wave + 18.0) * s
+                val ridge1 = 315.0 * exp(-((zd + 900.0) * (zd + 900.0)) / (2.0 * 480.0 * 480.0))
+                val ridge2 = 148.0 * exp(-(((xd + 550.0) * (xd + 550.0)) / (2.0 * 390.0 * 390.0) + ((zd - 220.0) * (zd - 220.0)) / (2.0 * 440.0 * 440.0)))
+                val wave = sin(xd * 0.0027) * 21.0 + cos(zd * 0.0031) * 18.0
+                (ridge1 + ridge2 + wave + 24.0) * s
             }
             ElevationKind.BEACH -> {
-                val headland = 92.0 * smoothstepD(200.0, -900.0, xd)
-                val wave = sin(zd * 0.0022) * 8.0 * smoothstepD(150.0, -500.0, xd)
-                4.5 + (headland + max(0.0, wave)) * s
+                val headland = 142.0 * smoothstepD(160.0, -780.0, xd)
+                val wave = sin(zd * 0.0025) * 12.5 * smoothstepD(140.0, -480.0, xd)
+                5.5 + (headland + max(0.0, wave)) * s
             }
             ElevationKind.DESERT -> {
-                val sweep = 180.0 * sin(xd * 0.0011 + zd * 0.0007) * 0.5 + 110.0
-                val rolling = sin(xd * 0.0028) * 18.0 + cos(zd * 0.0025) * 16.0
+                val sweep = 270.0 * sin(xd * 0.00125 + zd * 0.0008) * 0.5 + 165.0
+                val rolling = sin(xd * 0.0031) * 26.0 + cos(zd * 0.0028) * 24.0
                 (sweep + rolling) * s
             }
             ElevationKind.TUNDRA -> {
-                val peak = 230.0 * exp(-((zd + 960.0) * (zd + 960.0)) / (2.0 * 540.0 * 540.0))
-                val flank = 80.0 * exp(-(((xd + 540.0) * (xd + 540.0)) / (2.0 * 450.0 * 450.0) + ((zd - 260.0) * (zd - 260.0)) / (2.0 * 480.0 * 480.0)))
-                val ridge = sin(xd * 0.0026) * 12.0 + cos(zd * 0.0028) * 11.0
+                val peak = 350.0 * exp(-((zd + 940.0) * (zd + 940.0)) / (2.0 * 470.0 * 470.0))
+                val flank = 124.0 * exp(-(((xd + 530.0) * (xd + 530.0)) / (2.0 * 390.0 * 390.0) + ((zd - 260.0) * (zd - 260.0)) / (2.0 * 420.0 * 420.0)))
+                val ridge = sin(xd * 0.0029) * 18.5 + cos(zd * 0.0031) * 16.5
                 (peak + flank + ridge) * s
             }
         }

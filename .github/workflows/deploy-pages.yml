@@ -55,7 +55,7 @@ jobs:
             process.exit(1);
           }
 
-          let appVersion = '0.2.3.1 (Beta)';
+          let appVersion = '0.2.3.2 (Beta)';
           const gradlePath = path.join(process.cwd(), 'app', 'build.gradle.kts');
           if (fs.existsSync(gradlePath)) {
             const gradleText = fs.readFileSync(gradlePath, 'utf8');
