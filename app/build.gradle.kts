@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.tarmaczero.rzqkvm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "0.2.3.0 (Beta)"
+    versionCode = 12
+    versionName = "0.2.3.1 (Beta)"
 
     val defaultFallbackManifestUrl = (
       project.findProperty("defaultFallbackManifestUrl")?.toString()

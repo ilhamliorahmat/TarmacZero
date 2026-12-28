@@ -22,8 +22,9 @@ class CarAiController(
         val targetSample = track.sampleAt(car.sampleIndex + lookaheadSteps)
         val farSample = track.sampleAt(car.sampleIndex + 16)
 
-        // Slight lateral lane offset with avoidance nudge if another car is close ahead
-        var laneOffset = laneOffsetRatio * (track.roadHalfWidth * 0.42f)
+        // Keep lateral lane target safely inside road boundaries (no guardrails!)
+        var laneOffset = (laneOffsetRatio * (track.roadHalfWidth * 0.36f))
+            .coerceIn(-track.roadHalfWidth * 0.45f, track.roadHalfWidth * 0.45f)
         for (other in allCars) {
             if (other.id == car.id) continue
             val dx = other.x - car.x
@@ -31,8 +32,8 @@ class CarAiController(
             val distSq = dx * dx + dz * dz
             if (distSq < 11f * 11f && other.raceProgress > car.raceProgress) {
                 val otherSide = dx * targetSample.right.x + dz * targetSample.right.z
-                laneOffset += if (otherSide >= 0f) -1.9f else 1.9f
-                laneOffset = laneOffset.coerceIn(-track.roadHalfWidth * 0.62f, track.roadHalfWidth * 0.62f)
+                laneOffset += if (otherSide >= 0f) -1.6f else 1.6f
+                laneOffset = laneOffset.coerceIn(-track.roadHalfWidth * 0.52f, track.roadHalfWidth * 0.52f)
                 break
             }
         }
@@ -43,16 +44,16 @@ class CarAiController(
         val angleError = normalizeAngleRad(desiredYaw - car.headingYaw)
 
         // In RH OpenGL (+Z forward, -X right), target to right has negative angleError -> +steer turns right
-        val steer = (-angleError / 0.58f).coerceIn(-1f, 1f)
+        val steer = (-angleError / 0.52f).coerceIn(-1f, 1f)
 
         // Rubber-banding subtly keeps pack competitive
         val rubberBand = if (playerRaceProgress != null) {
             val delta = playerRaceProgress - car.raceProgress
             when {
-                delta > 0.25f -> 1.12f
-                delta > 0.10f -> 1.05f
-                delta < -0.25f -> 0.84f
-                delta < -0.10f -> 0.92f
+                delta > 0.25f -> 1.10f
+                delta > 0.10f -> 1.04f
+                delta < -0.25f -> 0.85f
+                delta < -0.10f -> 0.93f
                 else -> 1.0f
             }
         } else {
@@ -61,10 +62,10 @@ class CarAiController(
 
         val maxCurvature = maxOf(targetSample.curvature, farSample.curvature)
         val cornerLimitSpeed = when {
-            maxCurvature > 0.042f -> 20f
-            maxCurvature > 0.028f -> 26f
-            maxCurvature > 0.018f -> 34f
-            else -> car.tuning.maxForwardSpeedMps * 1.15f
+            maxCurvature > 0.042f -> 19f
+            maxCurvature > 0.028f -> 25f
+            maxCurvature > 0.018f -> 32f
+            else -> car.tuning.maxForwardSpeedMps * 1.12f
         } * baseSkill * rubberBand
 
         val speed = car.speedMps()

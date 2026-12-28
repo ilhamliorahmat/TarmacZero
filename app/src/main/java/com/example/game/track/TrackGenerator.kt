@@ -279,8 +279,12 @@ object TrackGenerator {
             val ctrlX = (start.position.x + end.position.x) * 0.5f + perpX * bendAmp
             val ctrlZ = (start.position.z + end.position.z) * 0.5f + perpZ * bendAmp
 
-            val segCount = 28
-            val pts = ArrayList<Vec3>(segCount + 1)
+            val segCount = 72
+            val xs = FloatArray(segCount + 1)
+            val zs = FloatArray(segCount + 1)
+            val ys = FloatArray(segCount + 1)
+            val startY = start.position.y
+            val endY = end.position.y
             for (k in 0..segCount) {
                 val u = k.toFloat() / segCount.toFloat()
                 val iu = 1f - u
@@ -291,15 +295,27 @@ object TrackGenerator {
                 } else {
                     recipe.elevation.baseOffset
                 }
-                // Blend endpoints seamlessly to main road height
-                val endBlend = when {
-                    u < 0.15f -> 1f - (u / 0.15f)
-                    u > 0.85f -> (u - 0.85f) / 0.15f
-                    else -> 0f
+                // C1-continuous smoothstep baseline connecting start & end heights without midpoint step
+                val s = u * u * (3f - 2f * u)
+                val baselineY = startY + (endY - startY) * s
+                val hillEnvelope = kotlin.math.sin(u * Math.PI).toFloat()
+                val weight = hillEnvelope * hillEnvelope * 0.72f
+                xs[k] = x
+                zs[k] = z
+                ys[k] = baselineY * (1f - weight) + terrainY * weight
+            }
+            // Two-pass smoothing removes any ridge crest kinks while pinning entry/exit flush to road
+            for (pass in 0 until 2) {
+                val copy = ys.copyOf()
+                for (k in 1 until segCount) {
+                    ys[k] = copy[k - 1] * 0.25f + copy[k] * 0.5f + copy[k + 1] * 0.25f
                 }
-                val roadEndY = if (u <= 0.5f) start.position.y else end.position.y
-                val y = terrainY * (1f - endBlend) + roadEndY * endBlend
-                pts.add(Vec3(x, y, z))
+            }
+            ys[0] = startY
+            ys[segCount] = endY
+            val pts = ArrayList<Vec3>(segCount + 1)
+            for (k in 0..segCount) {
+                pts.add(Vec3(xs[k], ys[k], zs[k]))
             }
 
             val scSamples = ArrayList<TrackSample>(pts.size)
@@ -368,6 +384,28 @@ object TrackGenerator {
         if (segLenSq < 1e-4f) return curr.position.y
         val t = ((dx * segDx + dz * segDz) / segLenSq).coerceIn(0f, 1f)
         return curr.position.y + (neighbor.position.y - curr.position.y) * t
+    }
+
+    /**
+     * Smoothly blends road height into raw terrain elevation as a car drives off-track.
+     */
+    fun surfaceHeightAt(
+        track: TrackDefinition,
+        x: Float,
+        z: Float,
+        sampleIndex: Int,
+        offTrackMeters: Float
+    ): Float {
+        val roadY = groundHeightInterpolated(track, x, z, sampleIndex)
+        if (offTrackMeters <= 0.1f) return roadY
+        val terrainY = if (track.recipe.hasHills) {
+            track.recipe.elevation.evaluate(x, z, track.slopePct)
+        } else {
+            track.recipe.elevation.baseOffset
+        }
+        val blend = (offTrackMeters / 10f).coerceIn(0f, 1f)
+        val s = blend * blend * (3f - 2f * blend)
+        return roadY + (terrainY - roadY) * s
     }
 
     fun slopePitchAt(sample: TrackSample, headingYaw: Float): Float {

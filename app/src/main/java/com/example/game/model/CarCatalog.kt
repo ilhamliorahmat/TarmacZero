@@ -316,27 +316,40 @@ object CarCatalog {
 
     /**
      * Returns AI opponent specs & matched target TP strictly inside the player's class window.
+     * Shuffles eligible installed cars per race and prioritizes distinct models other than [excludeCarId].
      */
     fun matchAiOpponents(
         playerTp: Int,
         count: Int = 3,
-        installedPackCarIds: Set<String> = emptySet()
+        installedPackCarIds: Set<String> = emptySet(),
+        excludeCarId: String? = null,
+        random: kotlin.random.Random = kotlin.random.Random.Default
     ): List<Pair<CarSpec, Int>> {
+        if (count <= 0) return emptyList()
         val playerClass = classForTp(playerTp)
-        val availableCars = garageCars.filter { car ->
+        val installedCars = garageCars.filter { car ->
             !car.isDevUnlockOnly && car.isDataInstalled(installedPackCarIds)
         }.ifEmpty { listOf(getById(STARTER_CAR_ID)) }
 
-        val eligiblePool = availableCars.filter { car ->
-            playerTp in (car.baseTp - 120)..(car.maxTp + 80)
-        }.ifEmpty {
-            availableCars.filter { it.baseClass == playerClass }
-                .ifEmpty { availableCars }
+        val strictClassPool = installedCars.filter { it.baseClass == playerClass }
+        val overlapPool = installedCars.filter { car ->
+            car.baseClass != playerClass && car.maxTp >= playerClass.minTp && car.baseTp <= playerClass.maxTp
         }
 
-        val offsets = listOf(-40, -10, 25)
+        val orderedUnique = buildList {
+            addAll(strictClassPool.filter { it.id != excludeCarId }.shuffled(random))
+            addAll(strictClassPool.filter { it.id == excludeCarId }.shuffled(random))
+            addAll(overlapPool.filter { it.id != excludeCarId }.shuffled(random))
+            addAll(overlapPool.filter { it.id == excludeCarId }.shuffled(random))
+            if (isEmpty()) {
+                addAll(installedCars.filter { it.id != excludeCarId }.shuffled(random))
+                addAll(installedCars.filter { it.id == excludeCarId }.shuffled(random))
+            }
+        }
+
+        val offsets = listOf(-35, -5, 25).shuffled(random)
         return List(count) { idx ->
-            val spec = eligiblePool[idx % eligiblePool.size]
+            val spec = orderedUnique[idx % orderedUnique.size]
             val rawTarget = (playerTp + offsets[idx % offsets.size])
                 .coerceIn(playerClass.minTp, playerClass.maxTp)
             spec to rawTarget

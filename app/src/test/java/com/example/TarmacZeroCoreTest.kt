@@ -777,7 +777,14 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun guardrailCollision_allowsCurbRidingAndStopsSkinFlushAtVisibleRail() {
+    fun offTrackPenalty_removesGuardrailClampAndScalesAtTwoPctPerMeterCappedAt60() {
+        assertEquals(0f, com.example.game.physics.VehiclePhysics.offTrackPenaltyFraction(0f), 0.0001f)
+        assertEquals(0.20f, com.example.game.physics.VehiclePhysics.offTrackPenaltyFraction(10f), 0.0001f)
+        assertEquals(0.60f, com.example.game.physics.VehiclePhysics.offTrackPenaltyFraction(30f), 0.0001f)
+        assertEquals(0.60f, com.example.game.physics.VehiclePhysics.offTrackPenaltyFraction(80f), 0.0001f)
+        assertEquals(0.95f, com.example.game.physics.VehiclePhysics.effectiveSpeedMultiplier(0f, onShortcut = true), 0.0001f)
+        assertEquals(0.80f, com.example.game.physics.VehiclePhysics.effectiveSpeedMultiplier(10f, onShortcut = false), 0.0001f)
+
         val track = TrackGenerator.buildTrack(TrackId.HIGHLAND)
         val s0 = track.sampleAt(0)
         val car = com.example.game.physics.CarPhysicsState(
@@ -786,20 +793,20 @@ class TarmacZeroCoreTest {
             tuning = VehicleTuning.fromUpgrades(com.example.game.model.UpgradeLevels())
         )
         car.resetOnGrid(track, 0)
-        // Push car far past the visible right guardrail
-        val overOffset = track.roadHalfWidth + 3.0f
-        car.x = s0.position.x + s0.right.x * overOffset
-        car.z = s0.position.z + s0.right.z * overOffset
-        car.vx = s0.right.x * 15f
-        car.vz = s0.right.z * 15f
+        val targetOffset = track.roadHalfWidth + 10.0f
+        car.x = s0.position.x + s0.right.x * targetOffset
+        car.z = s0.position.z + s0.right.z * targetOffset
+        car.vx = s0.forward.x * 20f
+        car.vz = s0.forward.z * 20f
 
-        com.example.game.physics.VehiclePhysics.clampToGuardrail(car, track, applyBounce = true, dt = 1f / 120f)
+        com.example.game.physics.VehiclePhysics.step(
+            car, com.example.game.model.ControlInput(throttle = 1f), track,
+            dt = 1f / 120f, totalRaceMs = 0L, targetLaps = 3, allowMovement = true
+        )
         val proj = track.projectPoint(car.x, car.z, car.sampleIndex)
-        val ext = car.skinHull.lateralExtents(car.headingYaw, proj.sample.right.x, proj.sample.right.z)
-        val outerEdge = proj.lateralOffset + ext[1]
-        val expectedRail = track.roadHalfWidth + com.example.game.physics.CarSkinHull.GUARDRAIL_INNER_OFFSET
-        assertEquals("Outer skin edge must rest flush at visible guardrail", expectedRail, outerEdge, 0.05f)
-        assertTrue("Car center should be allowed to ride past tarmac edge onto curb", proj.lateralOffset > track.roadHalfWidth - 0.1f)
+        assertTrue("Car must not be clamped back by removed guardrails (lat=${proj.lateralOffset})", proj.lateralOffset > track.roadHalfWidth + 9.0f)
+        assertEquals(10.0f, car.offTrackMeters, 0.25f)
+        assertEquals(20, car.offTrackPenaltyPct)
     }
 
     @Test
@@ -841,18 +848,16 @@ class TarmacZeroCoreTest {
         val sepDist = kotlin.math.hypot(d.x - c.x, d.z - c.z)
         assertTrue("Expected nose-to-tail separation >= 4.10m, got $sepDist", sepDist >= 4.10f)
 
-        // 3. Pinched against guardrail: bump must never shove outer car past visible rail
+        // 3. No guardrail clamp: bumping past the asphalt edge pushes outer car freely onto shoulder
         val e = makeCar(0)
         val f = makeCar(1)
-        val railEdge = track.roadHalfWidth + com.example.game.physics.CarSkinHull.GUARDRAIL_INNER_OFFSET
-        f.x = s0.position.x + s0.right.x * (railEdge - 0.92f)
-        f.z = s0.position.z + s0.right.z * (railEdge - 0.92f)
+        f.x = s0.position.x + s0.right.x * (track.roadHalfWidth - 0.2f)
+        f.z = s0.position.z + s0.right.z * (track.roadHalfWidth - 0.2f)
         e.x = f.x - s0.right.x * 1.2f
         e.z = f.z - s0.right.z * 1.2f
         com.example.game.physics.VehiclePhysics.resolveCarCollisions(listOf(e, f), track)
         val fProj = track.projectPoint(f.x, f.z, f.sampleIndex)
-        val fExt = f.skinHull.lateralExtents(f.headingYaw, fProj.sample.right.x, fProj.sample.right.z)
-        assertTrue("Outer car skin must stay inside guardrail after bump", fProj.lateralOffset + fExt[1] <= railEdge + 0.05f)
+        assertTrue("Outer car should move freely onto shoulder without invisible rail", fProj.lateralOffset > track.roadHalfWidth - 0.2f)
     }
 
     @Test
@@ -925,8 +930,87 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun appVersionConfig_is0230BetaBuild11() {
-        assertEquals("0.2.3.0 (Beta)", com.example.BuildConfig.VERSION_NAME)
-        assertEquals(11, com.example.BuildConfig.VERSION_CODE)
+    fun highlandShortcuts_interpolateSmoothElevationWithoutSpikes() {
+        val track = TrackGenerator.buildTrack(TrackId.HIGHLAND)
+        assertTrue("Highland should have shortcuts", track.shortcuts.isNotEmpty())
+        for (sc in track.shortcuts) {
+            var prevY: Float? = null
+            var prevX = 0f
+            var prevZ = 0f
+            var prevGrade: Float? = null
+            val steps = 80
+            for (i in 0..steps) {
+                val frac = i.toFloat() / steps
+                val rawIdx = frac * (sc.samples.size - 1)
+                val i0 = rawIdx.toInt().coerceIn(0, sc.samples.size - 2)
+                val t = rawIdx - i0
+                val p0 = sc.samples[i0].position
+                val p1 = sc.samples[i0 + 1].position
+                val x = p0.x + (p1.x - p0.x) * t
+                val z = p0.z + (p1.z - p0.z) * t
+                val proj = sc.projectPoint(x, z)
+                val y = sc.interpolatedHeightAt(x, z, proj)
+                if (prevY != null) {
+                    val ds = kotlin.math.hypot(x - prevX, z - prevZ).coerceAtLeast(0.01f)
+                    val grade = (y - prevY) / ds
+                    assertTrue("Shortcut grade too steep: grade=$grade at frac=$frac", kotlin.math.abs(grade) < 0.35f)
+                    prevGrade?.let { pg ->
+                        val dGrade = kotlin.math.abs(grade - pg)
+                        assertTrue("Shortcut slope kink too sharp: dGrade=$dGrade at frac=$frac", dGrade < 0.08f)
+                    }
+                    prevGrade = grade
+                }
+                prevX = x
+                prevZ = z
+                prevY = y
+            }
+        }
+    }
+
+    @Test
+    fun matchAiOpponents_shufflesAndRespectsStrictSameClassPolicy() {
+        val dlcIds = setOf("monda_city", "folkscart_van", "sheep_trail", "baguette_street", "maung_tactical", "murrika_marro")
+        val classEMatches = com.example.game.model.CarCatalog.matchAiOpponents(
+            playerTp = 450,
+            count = 3,
+            installedPackCarIds = dlcIds,
+            excludeCarId = "tarmac_wheelers",
+            random = kotlin.random.Random(101)
+        )
+        assertEquals(3, classEMatches.size)
+        assertEquals(3, classEMatches.map { it.first.id }.toSet().size)
+        classEMatches.forEach { (spec, tp) ->
+            assertEquals("Expected Class E car, got ${spec.id} (${spec.baseClass})", com.example.game.model.CarClass.E, spec.baseClass)
+            assertTrue("Target TP $tp outside Class E", tp in com.example.game.model.CarClass.E.minTp..com.example.game.model.CarClass.E.maxTp)
+        }
+
+        val classDMatches = com.example.game.model.CarCatalog.matchAiOpponents(
+            playerTp = 820,
+            count = 3,
+            installedPackCarIds = dlcIds,
+            excludeCarId = "baguette_street",
+            random = kotlin.random.Random(202)
+        )
+        classDMatches.forEach { (spec, tp) ->
+            assertEquals("Expected Class D car, got ${spec.id} (${spec.baseClass})", com.example.game.model.CarClass.D, spec.baseClass)
+            assertTrue("Target TP $tp outside Class D", tp in com.example.game.model.CarClass.D.minTp..com.example.game.model.CarClass.D.maxTp)
+        }
+
+        val distinctOrders = (1..20).map { seed ->
+            com.example.game.model.CarCatalog.matchAiOpponents(
+                playerTp = 480,
+                count = 2,
+                installedPackCarIds = dlcIds,
+                excludeCarId = "tarmac_wheelers",
+                random = kotlin.random.Random(seed)
+            ).map { it.first.id }
+        }.toSet()
+        assertTrue("Shuffled selection should produce multiple lineups across seeds", distinctOrders.size >= 2)
+    }
+
+    @Test
+    fun appVersionConfig_is0231BetaBuild12() {
+        assertEquals("0.2.3.1 (Beta)", com.example.BuildConfig.VERSION_NAME)
+        assertEquals(12, com.example.BuildConfig.VERSION_CODE)
     }
 }

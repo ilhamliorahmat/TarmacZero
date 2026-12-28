@@ -34,7 +34,7 @@
   if (configuredVersion && configuredVersion.indexOf("__APP_VERSION__") !== -1) {
     var verEl = document.querySelector('[data-role="version-label"]');
     if (verEl) {
-      verEl.textContent = "0.2.3.0 (Beta)";
+      verEl.textContent = "0.2.3.1 (Beta)";
     }
   }
 

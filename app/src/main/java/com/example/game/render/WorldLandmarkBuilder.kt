@@ -8,25 +8,28 @@ import com.example.game.model.TrackPropSpec
 import com.example.game.model.colorArgbToFloats
 import com.example.game.track.TrackDefinition
 import com.example.game.track.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Generates stylized low-poly environmental props, city monuments, jump piers,
- * shortcut ribbons, and water/oasis planes driven by TrackRecipe.
+ * Generates biome-authentic multi-part scenery, textured window skyscrapers,
+ * city monuments, jump piers, shortcut ribbons, and water/oasis planes driven by TrackRecipe.
  */
 object WorldLandmarkBuilder {
 
     fun emitWorldFeatures(
         track: TrackDefinition,
         biome: TrackBiome,
-        staticChunksOut: MutableList<TrackChunk>
+        staticChunksOut: MutableList<TrackChunk>,
+        buildingChunksOut: MutableList<TrackChunk>
     ) {
-        val mb = MeshBuilder(16_384)
+        val mb = MeshBuilder(32_768)
+        val bldMb = MeshBuilder(16_384)
         val recipe = track.recipe
 
-        // 1. Driveable chord shortcuts (7.0 m wide ribbons + entry bollards)
+        // 1. Driveable chord shortcuts (7.0 m wide ribbons + skirt apron + entry bollards)
         for (sc in track.shortcuts) {
             val hw = sc.halfWidth
             val surf = sc.spec.surface
@@ -35,6 +38,7 @@ object WorldLandmarkBuilder {
                 val s1 = sc.samples[k + 1]
                 val col = if (k % 2 == 0) surf.roadA else surf.roadB
                 val lift = Vec3(0f, 0.08f, 0f)
+                val skirtDrop = Vec3(0f, -0.85f, 0f)
                 mb.addQuad(
                     s0.position - s0.right * hw + lift,
                     s0.position + s0.right * hw + lift,
@@ -42,8 +46,8 @@ object WorldLandmarkBuilder {
                     s1.position - s1.right * hw + lift,
                     col.r, col.g, col.b
                 )
-                // Edge marker strip
-                val edgeW = 0.22f
+                // Edge marker strip + sloped ground skirt so ribbon never floats on hillsides
+                val edgeW = 0.24f
                 mb.addQuad(
                     s0.position - s0.right * (hw + edgeW) + lift,
                     s0.position - s0.right * hw + lift,
@@ -58,13 +62,27 @@ object WorldLandmarkBuilder {
                     s1.position + s1.right * hw + lift,
                     surf.edgeLine.r, surf.edgeLine.g, surf.edgeLine.b
                 )
+                mb.addQuad(
+                    s0.position - s0.right * (hw + 0.9f) + skirtDrop,
+                    s0.position - s0.right * (hw + edgeW) + lift,
+                    s1.position - s1.right * (hw + edgeW) + lift,
+                    s1.position - s1.right * (hw + 0.9f) + skirtDrop,
+                    biome.shoulderA.r, biome.shoulderA.g, biome.shoulderA.b
+                )
+                mb.addQuad(
+                    s0.position + s0.right * (hw + edgeW) + lift,
+                    s0.position + s0.right * (hw + 0.9f) + skirtDrop,
+                    s1.position + s1.right * (hw + 0.9f) + skirtDrop,
+                    s1.position + s1.right * (hw + edgeW) + lift,
+                    biome.shoulderB.r, biome.shoulderB.g, biome.shoulderB.b
+                )
             }
-            // High-visibility entry/exit bollards
+            // High-visibility emissive entry/exit bollards
             listOf(sc.samples.first(), sc.samples.last()).forEach { mouth ->
                 for (side in listOf(-1f, 1f)) {
                     val bp = mouth.position + mouth.right * (side * (hw + 0.55f))
                     mb.addBox(bp.x, bp.y + 0.75f, bp.z, 0.32f, 1.5f, 0.32f, 0.98f, 0.52f, 0.08f)
-                    mb.addBox(bp.x, bp.y + 1.38f, bp.z, 0.38f, 0.24f, 0.38f, 0.96f, 0.98f, 0.99f)
+                    mb.addBox(bp.x, bp.y + 1.42f, bp.z, 0.42f, 0.28f, 0.42f, 1.0f, 0.90f, 0.35f, a = 0f)
                 }
             }
         }
@@ -80,9 +98,9 @@ object WorldLandmarkBuilder {
             val ox = recipe.oasisX
             val oz = recipe.oasisZ
             val r = recipe.oasisRadius
-            val y = (if (recipe.hasHills) recipe.elevation.evaluate(ox, oz, track.slopePct) else recipe.elevation.baseOffset) - 2.2f
+            val y = groundYAt(track, ox, oz) - 2.2f
             val wc = biome.waterColor
-            val segs = 18
+            val segs = 20
             for (i in 0 until segs) {
                 val a0 = (i.toFloat() / segs) * (Math.PI * 2.0).toFloat()
                 val a1 = ((i + 1).toFloat() / segs) * (Math.PI * 2.0).toFloat()
@@ -110,7 +128,7 @@ object WorldLandmarkBuilder {
             )
         }
 
-        // 4. Recipe-driven landmark monuments and biome flora/buildings
+        // 4. Recipe-driven landmark monuments and dense biome flora/buildings
         var rng = recipe.seed * 7919 + 13
         fun nextFloat(): Float {
             rng = rng * 1664525 + 1013904223
@@ -123,19 +141,144 @@ object WorldLandmarkBuilder {
                 LandmarkType.BUNDARAN_HI -> emitBundaranHi(prop, track, mb)
                 LandmarkType.TUGU_PAHLAWAN -> emitTuguPahlawan(prop, track, mb)
                 LandmarkType.SURA_BAYA -> emitSuraBaya(prop, track, mb)
-                LandmarkType.OASIS_BASIN -> Unit // handled above
+                LandmarkType.OASIS_BASIN -> Unit
                 LandmarkType.GANTRY_SIGN -> emitGantrySign(prop, track, biome, mb)
-                else -> emitScatteredProps(prop, track, biome, mb, ::nextFloat)
+                else -> emitScatteredProps(prop, track, biome, mb, bldMb, ::nextFloat)
             }
         }
 
+        // 5. Lush automatic roadside & midground background belt so no biome ever looks barren
+        if (!recipe.isSandbox) {
+            emitBackgroundBiomeBelt(track, biome, mb, ::nextFloat)
+        }
+
+        val cx = (track.minX + track.maxX) * 0.5f
+        val cz = (track.minZ + track.maxZ) * 0.5f
+        val rad = maxOf(track.maxX - track.minX, track.maxZ - track.minZ, 200f) * 1.45f
+
         val data = mb.toFloatArray()
         if (data.isNotEmpty()) {
-            val cx = (track.minX + track.maxX) * 0.5f
-            val cz = (track.minZ + track.maxZ) * 0.5f
-            val rad = maxOf(track.maxX - track.minX, track.maxZ - track.minZ, 200f) * 1.4f
             staticChunksOut.add(TrackChunk(cx, cz, rad, GlMesh(data)))
         }
+        val bldData = bldMb.toFloatArray()
+        if (bldData.isNotEmpty()) {
+            buildingChunksOut.add(TrackChunk(cx, cz, rad, GlMesh(bldData)))
+        }
+    }
+
+    private fun emitBackgroundBiomeBelt(
+        track: TrackDefinition,
+        biome: TrackBiome,
+        mb: MeshBuilder,
+        nextFloat: () -> Float
+    ) {
+        val n = track.sampleCount
+        val isArid = biome == TrackBiome.MESA || biome == TrackBiome.DESERT
+        val isTundra = biome == TrackBiome.TUNDRA
+        val isCoastal = biome == TrackBiome.BEACH || biome == TrackBiome.HARBOR
+        val isUrban = biome == TrackBiome.JAKARTA || biome == TrackBiome.SURABAYA
+        val step = (n / 180).coerceAtLeast(3)
+        val minClear = track.roadHalfWidth + 14.5f
+
+        for (i in 0 until n step step) {
+            val s = track.sampleAt(i)
+            if (s.inGap || s.nearShortcutMouth) continue
+            for (side in listOf(-1f, 1f)) {
+                val dist = minClear + 4f + nextFloat() * 44f
+                val pos = s.position + s.right * (side * dist)
+                val check = track.projectPoint(pos.x, pos.z, i)
+                if (abs(check.lateralOffset) < track.roadHalfWidth + 11f) continue
+                val y = groundYAt(track, pos.x, pos.z)
+                val sc = 0.85f + nextFloat() * 0.65f
+                when {
+                    isUrban -> {
+                        // Low urban hedges/planters & distant street trees between towers
+                        if (nextFloat() < 0.6f) {
+                            emitBroadleafTree(mb, pos.x, y, pos.z, 0.82f * sc, biome, i)
+                        } else {
+                            mb.addFoliagePuff(pos.x, y + 0.9f, pos.z, 2.2f, 1.0f, 1.4f, biome.foliageA.r, biome.foliageA.g, biome.foliageA.b, 6)
+                        }
+                    }
+                    isCoastal -> {
+                        if (nextFloat() < 0.62f) {
+                            emitPalmTree(mb, pos.x, y, pos.z, sc, biome, nextFloat())
+                        } else {
+                            mb.addFoliagePuff(pos.x, y + 0.8f, pos.z, 1.9f * sc, 0.95f * sc, 1.7f * sc, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b, 6)
+                        }
+                    }
+                    isTundra -> {
+                        if (nextFloat() < 0.72f) {
+                            emitPineTree(mb, pos.x, y, pos.z, sc, biome, true)
+                        } else {
+                            mb.addFoliagePuff(pos.x, y + 1.1f * sc, pos.z, 2.6f * sc, 1.5f * sc, 2.3f * sc, biome.mountainA.r, biome.mountainA.g, biome.mountainA.b, 6)
+                        }
+                    }
+                    isArid -> {
+                        if (nextFloat() < 0.55f) {
+                            val w = 2.8f + nextFloat() * 4.2f
+                            val h = 1.8f + nextFloat() * 3.8f
+                            mb.addFoliagePuff(pos.x, y + h * 0.45f, pos.z, w, h, w * 0.82f, biome.mountainA.r, biome.mountainA.g, biome.mountainA.b, 6)
+                        } else {
+                            emitCactus(mb, pos.x, y, pos.z, sc * 0.9f)
+                        }
+                    }
+                    else -> {
+                        // Highland / Jungle lush stands + undergrowth bushes
+                        emitBroadleafTree(mb, pos.x, y, pos.z, sc, biome, i)
+                        if (nextFloat() < 0.65f) {
+                            val bx = pos.x + (nextFloat() - 0.5f) * 6f
+                            val bz = pos.z + (nextFloat() - 0.5f) * 6f
+                            val by = groundYAt(track, bx, bz)
+                            mb.addFoliagePuff(bx, by + 0.85f, bz, 1.8f, 1.0f, 1.7f, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b, 5)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun emitBroadleafTree(mb: MeshBuilder, x: Float, y: Float, z: Float, scale: Float, biome: TrackBiome, seedIdx: Int) {
+        val fA = biome.foliageA
+        val fB = biome.foliageB
+        val h = 4.2f * scale
+        mb.addTaperedTrunk(x, y, z, 0.48f * scale, 0.22f * scale, h, 5, 0.14f * scale, -0.08f * scale, 0.36f, 0.24f, 0.16f)
+        val c1 = if (seedIdx % 2 == 0) fA else fB
+        val c2 = if (seedIdx % 2 == 0) fB else fA
+        mb.addFoliagePuff(x + 0.1f * scale, y + h + 0.9f * scale, z, 2.25f * scale, 1.7f * scale, 2.15f * scale, c1.r, c1.g, c1.b, 6)
+        mb.addFoliagePuff(x - 1.25f * scale, y + h + 0.2f * scale, z + 0.6f * scale, 1.45f * scale, 1.2f * scale, 1.35f * scale, c2.r, c2.g, c2.b, 5)
+        mb.addFoliagePuff(x + 1.2f * scale, y + h + 0.35f * scale, z - 0.5f * scale, 1.35f * scale, 1.15f * scale, 1.3f * scale, c1.r * 1.06f, c1.g * 1.06f, c1.b, 5)
+    }
+
+    private fun emitPineTree(mb: MeshBuilder, x: Float, y: Float, z: Float, scale: Float, biome: TrackBiome, snowCapped: Boolean) {
+        mb.addTaperedTrunk(x, y, z, 0.38f * scale, 0.14f * scale, 5.0f * scale, 5, 0f, 0f, 0.34f, 0.22f, 0.15f)
+        mb.addPineTier(x, y + 1.7f * scale, z, 2.5f * scale, 2.3f * scale, 7, 0f, biome.foliageA.r, biome.foliageA.g, biome.foliageA.b)
+        mb.addPineTier(x, y + 3.0f * scale, z, 1.95f * scale, 2.1f * scale, 7, 0.4f, biome.foliageA.r * 1.06f, biome.foliageA.g * 1.08f, biome.foliageA.b)
+        val topR = if (snowCapped) 0.86f else biome.foliageB.r
+        val topG = if (snowCapped) 0.93f else biome.foliageB.g
+        val topB = if (snowCapped) 0.98f else biome.foliageB.b
+        mb.addPineTier(x, y + 4.3f * scale, z, 1.35f * scale, 1.85f * scale, 7, 0.85f, topR, topG, topB)
+    }
+
+    private fun emitPalmTree(mb: MeshBuilder, x: Float, y: Float, z: Float, scale: Float, biome: TrackBiome, jitter: Float) {
+        val leanX = (jitter - 0.5f) * 2.1f * scale
+        val leanZ = (0.35f - jitter * 0.7f) * 1.4f * scale
+        val h = 7.4f * scale
+        mb.addTaperedTrunk(x, y, z, 0.32f * scale, 0.16f * scale, h, 5, leanX, leanZ, 0.45f, 0.31f, 0.19f)
+        val crown = Vec3(x + leanX, y + h, z + leanZ)
+        for (k in 0 until 6) {
+            val yaw = jitter * 6f + (k.toFloat() / 6f) * (2f * PI.toFloat())
+            val col = if (k % 2 == 0) biome.foliageA else biome.foliageB
+            mb.addLeafFrond(crown, yaw, 3.6f * scale, 0.55f * scale, 0.75f, col.r, col.g, col.b)
+        }
+    }
+
+    private fun emitCactus(mb: MeshBuilder, x: Float, y: Float, z: Float, scale: Float) {
+        val h = 4.6f * scale
+        mb.addTaperedTrunk(x, y, z, 0.42f * scale, 0.34f * scale, h, 5, 0f, 0f, 0.24f, 0.52f, 0.24f)
+        mb.addBox(x + 0.7f * scale, y + h * 0.56f, z, 0.85f * scale, 0.42f * scale, 0.42f * scale, 0.24f, 0.50f, 0.24f)
+        mb.addTaperedTrunk(x + 0.98f * scale, y + h * 0.56f, z, 0.25f * scale, 0.20f * scale, 1.5f * scale, 5, 0f, 0f, 0.26f, 0.55f, 0.25f)
+        mb.addBox(x - 0.65f * scale, y + h * 0.44f, z, 0.78f * scale, 0.40f * scale, 0.40f * scale, 0.24f, 0.50f, 0.24f)
+        mb.addTaperedTrunk(x - 0.90f * scale, y + h * 0.44f, z, 0.23f * scale, 0.19f * scale, 1.25f * scale, 5, 0f, 0f, 0.26f, 0.55f, 0.25f)
     }
 
     private fun emitJumpStructure(
@@ -154,7 +297,6 @@ object WorldLandmarkBuilder {
         val midPos = (launchSample.position + landSample.position) * 0.5f
         val baseY = (launchSample.baseY + landSample.baseY) * 0.5f
 
-        // Concrete/stone/ice piers supporting launch & catch lips
         for (lip in listOf(launchSample, landSample)) {
             val pierH = (lip.position.y - (lip.baseY - jump.pierDepth)).coerceAtLeast(4f)
             val pierCy = lip.position.y - pierH * 0.5f
@@ -166,16 +308,16 @@ object WorldLandmarkBuilder {
                 sz = 4.2f,
                 r = pierCol[0], g = pierCol[1], b = pierCol[2]
             )
-            // High-contrast hazard launch/catch stripe across road edge
+            // Bright emissive hazard launch/catch stripe across road edge
             mb.addOrientedBox(
                 center = lip.position + Vec3(0f, 0.09f, 0f),
                 forward = lip.forward,
                 sx = rw * 2.0f,
                 sy = 0.14f,
                 sz = 1.6f,
-                r = 0.98f, g = 0.72f, b = 0.08f
+                r = 1.0f, g = 0.78f, b = 0.12f,
+                a = 0f
             )
-            // Bridge pylons for Suramadu / Sea Quay / Flyover styles
             if (jump.style == JumpStyle.SURAMADU_PYLONS || jump.style == JumpStyle.SEA_QUAY || jump.style == JumpStyle.FLYOVER_ROAD) {
                 val towerH = if (jump.style == JumpStyle.SURAMADU_PYLONS) 26f else 13f
                 for (side in listOf(-1f, 1f)) {
@@ -188,13 +330,11 @@ object WorldLandmarkBuilder {
                         sz = 1.6f,
                         r = pierCol[0] * 1.1f, g = pierCol[1] * 1.1f, b = pierCol[2] * 1.1f
                     )
-                    // Beacon cap
-                    mb.addBox(tp.x, tp.y + towerH - 1.5f, tp.z, 1.5f, 0.6f, 1.5f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b)
+                    mb.addBox(tp.x, tp.y + towerH - 1.5f, tp.z, 1.5f, 0.65f, 1.5f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b, a = 0f)
                 }
             }
         }
 
-        // Carved water/channel ribbon beneath gap when waterY is specified
         val waterY = jump.waterY
         if (waterY != null) {
             val wc = biome.waterColor
@@ -209,7 +349,6 @@ object WorldLandmarkBuilder {
             val p3 = Vec3(midPos.x, yWorld, midPos.z) - fwd * hw + perp * ph
             mb.addQuad(p0, p1, p2, p3, wc.r, wc.g, wc.b)
         }
-        // Subtle approach chevron rails along ramp approaches
         val lsIdx = track.sampleIndexAtT(jump.launchStartT)
         for (k in 0 until 6) {
             val idx = (lsIdx + k * ((gsIdx - lsIdx).coerceAtLeast(1) / 6)).coerceIn(0, n - 1)
@@ -217,6 +356,7 @@ object WorldLandmarkBuilder {
             for (side in listOf(-1f, 1f)) {
                 val p = s.position + s.right * (side * (rw + 1.0f))
                 mb.addBox(p.x, p.y + 0.9f, p.z, 0.25f, 1.8f, 0.25f, 0.98f, 0.56f, 0.08f)
+                mb.addBox(p.x, p.y + 1.75f, p.z, 0.34f, 0.26f, 0.34f, 1.0f, 0.85f, 0.2f, a = 0f)
             }
         }
     }
@@ -232,7 +372,7 @@ object WorldLandmarkBuilder {
         mb.addOrientedBox(left + Vec3(0f, h * 0.5f, 0f), s.forward, 0.7f, h, 0.7f, 0.22f, 0.26f, 0.32f)
         mb.addOrientedBox(right + Vec3(0f, h * 0.5f, 0f), s.forward, 0.7f, h, 0.7f, 0.22f, 0.26f, 0.32f)
         mb.addOrientedBox(s.position + Vec3(0f, h, 0f), s.forward, span, 1.6f, 0.75f, 0.08f, 0.38f, 0.26f)
-        mb.addOrientedBox(s.position + Vec3(0f, h + 0.85f, 0f), s.forward, span + 0.3f, 0.25f, 0.85f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b)
+        mb.addOrientedBox(s.position + Vec3(0f, h + 0.85f, 0f), s.forward, span + 0.3f, 0.28f, 0.88f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b, a = 0f)
     }
 
     private fun groundYAt(track: TrackDefinition, x: Float, z: Float): Float {
@@ -250,25 +390,26 @@ object WorldLandmarkBuilder {
         mb.addBox(x, y + 6f, z, 28f, 12f, 28f, 0.86f, 0.88f, 0.90f)
         mb.addBox(x, y + 48f, z, 9f, 76f, 9f, 0.92f, 0.94f, 0.96f)
         mb.addBox(x, y + 88f, z, 13f, 4f, 13f, 0.85f, 0.87f, 0.90f)
-        mb.addCone(x, y + 90f, z, 5.2f, 14f, 8, 0.98f, 0.78f, 0.14f)
+        mb.addCone(x, y + 90f, z, 5.2f, 14f, 8, 1.0f, 0.82f, 0.18f)
+        mb.addFoliagePuff(x, y + 96f, z, 4.6f, 6.0f, 4.6f, 1.0f, 0.86f, 0.24f, 6)
     }
 
     private fun emitBundaranHi(prop: TrackPropSpec, track: TrackDefinition, mb: MeshBuilder) {
         val x = prop.worldX ?: 143f
         val z = prop.worldZ ?: -1239f
         val y = groundYAt(track, x, z)
-        mb.addBox(x, y + 1.2f, z, 38f, 2.4f, 38f, 0.08f, 0.45f, 0.68f)
-        mb.addBox(x, y + 4.5f, z, 10f, 7f, 10f, 0.82f, 0.84f, 0.86f)
-        mb.addBox(x, y + 18f, z, 2.6f, 22f, 2.6f, 0.24f, 0.28f, 0.34f)
-        mb.addBox(x, y + 30f, z, 11f, 1.4f, 1.4f, 0.98f, 0.86f, 0.42f)
+        mb.addBox(x, y + 1.2f, z, 38f, 2.4f, 38f, 0.12f, 0.56f, 0.82f, a = 0.5f)
+        mb.addBox(x, y + 4.5f, z, 10f, 7f, 10f, 0.86f, 0.88f, 0.90f)
+        mb.addBox(x, y + 18f, z, 2.6f, 22f, 2.6f, 0.30f, 0.34f, 0.40f)
+        mb.addBox(x, y + 30f, z, 11f, 1.4f, 1.4f, 1.0f, 0.88f, 0.42f, a = 0f)
     }
 
     private fun emitTuguPahlawan(prop: TrackPropSpec, track: TrackDefinition, mb: MeshBuilder) {
         val x = prop.worldX ?: -46f
         val z = prop.worldZ ?: 649f
         val y = groundYAt(track, x, z)
-        mb.addBox(x, y + 2.5f, z, 22f, 5f, 22f, 0.76f, 0.72f, 0.66f)
-        mb.addCone(x, y + 5f, z, 6.5f, 44f, 10, 0.95f, 0.94f, 0.91f)
+        mb.addBox(x, y + 2.5f, z, 22f, 5f, 22f, 0.78f, 0.74f, 0.68f)
+        mb.addTaperedTrunk(x, y + 5f, z, 5.2f, 1.2f, 44f, 10, 0f, 0f, 0.95f, 0.94f, 0.91f)
     }
 
     private fun emitSuraBaya(prop: TrackPropSpec, track: TrackDefinition, mb: MeshBuilder) {
@@ -276,8 +417,8 @@ object WorldLandmarkBuilder {
         val z = prop.worldZ ?: -603f
         val y = groundYAt(track, x, z)
         mb.addBox(x, y + 3f, z, 14f, 6f, 14f, 0.72f, 0.74f, 0.76f)
-        mb.addCone(x - 3f, y + 6f, z, 4f, 18f, 6, 0.68f, 0.76f, 0.82f)
-        mb.addCone(x + 3f, y + 6f, z, 4f, 16f, 6, 0.24f, 0.56f, 0.34f)
+        mb.addTaperedTrunk(x - 3f, y + 6f, z, 3.2f, 1.2f, 18f, 6, -1.2f, 0f, 0.68f, 0.76f, 0.82f)
+        mb.addTaperedTrunk(x + 3f, y + 6f, z, 3.0f, 1.1f, 16f, 6, 1.2f, 0f, 0.24f, 0.56f, 0.34f)
     }
 
     private fun emitScatteredProps(
@@ -285,9 +426,10 @@ object WorldLandmarkBuilder {
         track: TrackDefinition,
         biome: TrackBiome,
         mb: MeshBuilder,
+        bldMb: MeshBuilder,
         nextFloat: () -> Float
     ) {
-        val count = prop.count.coerceIn(0, 180)
+        val count = prop.count.coerceIn(0, 320)
         if (count <= 0) return
         val n = track.sampleCount
         val minClear = track.roadHalfWidth + 6.5f
@@ -300,88 +442,103 @@ object WorldLandmarkBuilder {
             val pos = s.position + s.right * (side * maxOf(offset, minClear))
             val y = groundYAt(track, pos.x, pos.z)
 
-            // Skip if accidentally overlapping road near hairpins
             val check = track.projectPoint(pos.x, pos.z, sIdx)
             if (abs(check.lateralOffset) < minClear) continue
 
             when (prop.type) {
                 LandmarkType.SKYSCRAPERS -> {
-                    val w = 14f + nextFloat() * 18f
-                    val d = 14f + nextFloat() * 18f
-                    val h = 28f + nextFloat() * 88f
-                    val tone = 0.14f + nextFloat() * 0.18f
-                    mb.addBox(pos.x, y + h * 0.5f, pos.z, w, h, d, tone, tone + 0.03f, tone + 0.08f)
-                    mb.addBox(pos.x, y + h + 0.4f, pos.z, w * 0.72f, 0.9f, d * 0.72f, biome.gantryAccent.r * 0.8f, biome.gantryAccent.g * 0.8f, biome.gantryAccent.b * 0.8f)
+                    val w = 15f + nextFloat() * 18f
+                    val d = 15f + nextFloat() * 18f
+                    val h = 32f + nextFloat() * 88f
+                    val wallAlpha = if (biome.isNight) 0.25f else 1f
+                    val tone = if (biome.isNight) 0.76f + nextFloat() * 0.22f else 0.72f + nextFloat() * 0.22f
+                    // Stepped podium + UV window-grid shaft + setback crown + rooftop beacon
+                    bldMb.addTexturedBuildingBox(pos.x, y + 4.5f, pos.z, w * 1.15f, 9f, d * 1.15f, tone * 0.85f, tone * 0.88f, tone * 0.94f, wallAlpha)
+                    bldMb.addTexturedBuildingBox(pos.x, y + h * 0.5f, pos.z, w, h, d, tone, tone * 1.02f, (tone * 1.06f).coerceAtMost(1f), wallAlpha)
+                    if (h > 55f) {
+                        bldMb.addTexturedBuildingBox(pos.x, y + h + 8f, pos.z, w * 0.65f, 16f, d * 0.65f, tone * 0.92f, tone * 0.95f, tone, wallAlpha)
+                        mb.addBox(pos.x, y + h + 16.6f, pos.z, w * 0.68f, 0.9f, d * 0.68f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b, a = 0f)
+                        mb.addBox(pos.x, y + h + 22f, pos.z, 0.6f, 10f, 0.6f, 0.5f, 0.55f, 0.62f)
+                        mb.addBox(pos.x, y + h + 27.3f, pos.z, 1.0f, 1.0f, 1.0f, 1.0f, 0.24f, 0.18f, a = 0f)
+                    } else {
+                        mb.addBox(pos.x, y + h + 0.6f, pos.z, w * 0.78f, 0.85f, d * 0.78f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b, a = 0f)
+                    }
                 }
                 LandmarkType.COLONIAL_BUILDINGS -> {
                     val w = 12f + nextFloat() * 12f
                     val d = 10f + nextFloat() * 10f
                     val h = 9f + nextFloat() * 9f
-                    mb.addBox(pos.x, y + h * 0.5f, pos.z, w, h, d, 0.84f, 0.78f, 0.68f)
-                    mb.addCone(pos.x, y + h, pos.z, maxOf(w, d) * 0.62f, 4.2f, 4, 0.62f, 0.28f, 0.18f)
+                    bldMb.addTexturedBuildingBox(pos.x, y + h * 0.5f, pos.z, w, h, d, 0.92f, 0.86f, 0.76f, if (biome.isNight) 0.45f else 1f)
+                    mb.addCone(pos.x, y + h, pos.z, maxOf(w, d) * 0.66f, 4.6f, 4, 0.68f, 0.30f, 0.18f)
                 }
                 LandmarkType.CONTAINERS -> {
                     val stacks = 1 + (i % 3)
                     val col = when (i % 4) {
-                        0 -> floatArrayOf(0.82f, 0.22f, 0.18f)
-                        1 -> floatArrayOf(0.09f, 0.45f, 0.72f)
-                        2 -> floatArrayOf(0.88f, 0.58f, 0.08f)
-                        else -> floatArrayOf(0.16f, 0.56f, 0.34f)
+                        0 -> floatArrayOf(0.84f, 0.24f, 0.18f)
+                        1 -> floatArrayOf(0.10f, 0.48f, 0.78f)
+                        2 -> floatArrayOf(0.92f, 0.62f, 0.10f)
+                        else -> floatArrayOf(0.18f, 0.60f, 0.36f)
                     }
                     for (st in 0 until stacks) {
                         mb.addBox(pos.x, y + 1.4f + st * 2.85f, pos.z, 3.2f, 2.7f, 12.2f, col[0], col[1], col[2])
                     }
                 }
                 LandmarkType.PORT_CRANES -> {
-                    mb.addBox(pos.x, y + 15f, pos.z, 3.0f, 30f, 3.0f, 0.88f, 0.52f, 0.08f)
-                    mb.addBox(pos.x + 12f, y + 26f, pos.z, 30f, 2.2f, 2.4f, 0.92f, 0.62f, 0.12f)
+                    mb.addBox(pos.x - 2.2f, y + 15f, pos.z, 1.4f, 30f, 1.8f, 0.90f, 0.54f, 0.10f)
+                    mb.addBox(pos.x + 2.2f, y + 15f, pos.z, 1.4f, 30f, 1.8f, 0.90f, 0.54f, 0.10f)
+                    mb.addBox(pos.x + 12f, y + 26f, pos.z, 32f, 2.2f, 2.4f, 0.94f, 0.64f, 0.12f)
+                    mb.addBox(pos.x + 27.5f, y + 27.5f, pos.z, 1.0f, 1.0f, 1.0f, 1.0f, 0.30f, 0.14f, a = 0f)
                 }
                 LandmarkType.PALMS -> {
-                    mb.addBox(pos.x, y + 5.5f, pos.z, 0.65f, 11f, 0.65f, 0.44f, 0.30f, 0.18f)
-                    mb.addCone(pos.x, y + 10.2f, pos.z, 4.2f, 2.4f, 6, biome.foliageA.r, biome.foliageA.g, biome.foliageA.b)
+                    emitPalmTree(mb, pos.x, y, pos.z, 1.0f + nextFloat() * 0.45f, biome, nextFloat())
                 }
-                LandmarkType.HYBRID_FOREST, LandmarkType.SNOW_FOREST, LandmarkType.KAPOK_TREES -> {
-                    val h = if (prop.type == LandmarkType.KAPOK_TREES) 14f else 7.5f + nextFloat() * 4.5f
-                    val r = if (prop.type == LandmarkType.KAPOK_TREES) 4.6f else 2.6f + nextFloat() * 1.4f
-                    mb.addBox(pos.x, y + h * 0.25f, pos.z, 0.7f, h * 0.5f, 0.7f, 0.34f, 0.23f, 0.15f)
-                    val col = if (i % 2 == 0) biome.foliageA else biome.foliageB
-                    mb.addCone(pos.x, y + h * 0.35f, pos.z, r, h * 0.68f, 6, col.r, col.g, col.b)
+                LandmarkType.HYBRID_FOREST, LandmarkType.KAPOK_TREES -> {
+                    val sc = if (prop.type == LandmarkType.KAPOK_TREES) 1.55f else 0.95f + nextFloat() * 0.55f
+                    emitBroadleafTree(mb, pos.x, y, pos.z, sc, biome, i)
+                }
+                LandmarkType.SNOW_FOREST -> {
+                    emitPineTree(mb, pos.x, y, pos.z, 1.0f + nextFloat() * 0.55f, biome, true)
                 }
                 LandmarkType.BANANA_PLANTS, LandmarkType.FERNS -> {
-                    mb.addCone(pos.x, y, pos.z, 1.8f + nextFloat(), 2.4f + nextFloat() * 1.2f, 5, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b)
+                    val sc = 0.72f + nextFloat() * 0.45f
+                    for (k in 0 until 5) {
+                        val yaw = nextFloat() * 6.28f
+                        mb.addLeafFrond(Vec3(pos.x, y + 1.0f * sc, pos.z), yaw, 2.4f * sc, 0.52f * sc, 0.65f, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b)
+                    }
                 }
                 LandmarkType.CACTI -> {
-                    val h = 4.5f + nextFloat() * 3.5f
-                    mb.addBox(pos.x, y + h * 0.5f, pos.z, 0.9f, h, 0.9f, 0.24f, 0.50f, 0.24f)
-                    mb.addBox(pos.x + 1.0f, y + h * 0.65f, pos.z, 1.1f, 0.7f, 0.7f, 0.24f, 0.50f, 0.24f)
+                    emitCactus(mb, pos.x, y, pos.z, 0.95f + nextFloat() * 0.5f)
                 }
                 LandmarkType.ROCKS, LandmarkType.SANDSTONE_RUINS -> {
-                    val w = 3.2f + nextFloat() * 5.2f
-                    val h = 2.4f + nextFloat() * 6.5f
-                    mb.addBox(pos.x, y + h * 0.45f, pos.z, w, h, w * 0.85f, biome.mountainA.r, biome.mountainA.g, biome.mountainA.b)
+                    val w = 3.2f + nextFloat() * 4.8f
+                    val h = 2.4f + nextFloat() * 5.2f
+                    mb.addFoliagePuff(pos.x, y + h * 0.42f, pos.z, w * 0.7f, h * 0.55f, w * 0.6f, biome.mountainA.r, biome.mountainA.g, biome.mountainA.b, 6)
+                    mb.addFoliagePuff(pos.x + w * 0.45f, y + h * 0.25f, pos.z - w * 0.25f, w * 0.45f, h * 0.35f, w * 0.4f, biome.mountainB.r, biome.mountainB.g, biome.mountainB.b, 5)
                 }
                 LandmarkType.ICE_SPIRES -> {
-                    mb.addCone(pos.x, y, pos.z, 2.8f + nextFloat() * 2.5f, 9f + nextFloat() * 12f, 5, 0.76f, 0.90f, 0.99f)
+                    mb.addTaperedTrunk(pos.x, y, pos.z, 2.6f + nextFloat() * 2.0f, 0.4f, 10f + nextFloat() * 12f, 5, 0.8f, -0.5f, 0.78f, 0.92f, 1.0f)
                 }
                 LandmarkType.ALPINE_CABINS -> {
-                    mb.addBox(pos.x, y + 2.6f, pos.z, 7f, 5.2f, 6f, 0.48f, 0.31f, 0.19f)
-                    mb.addCone(pos.x, y + 5.2f, pos.z, 5.4f, 3.6f, 4, 0.90f, 0.94f, 0.98f)
+                    mb.addBox(pos.x, y + 2.6f, pos.z, 7.2f, 5.2f, 6.2f, 0.52f, 0.34f, 0.21f)
+                    mb.addBox(pos.x, y + 2.8f, pos.z + 3.16f, 2.0f, 1.6f, 0.16f, 1.0f, 0.86f, 0.48f, a = 0f)
+                    mb.addCone(pos.x, y + 5.2f, pos.z, 5.6f, 3.6f, 4, 0.92f, 0.95f, 0.99f)
                 }
                 LandmarkType.LIFEGUARD_TOWERS -> {
-                    mb.addBox(pos.x, y + 2.8f, pos.z, 3.4f, 5.6f, 3.4f, 0.86f, 0.88f, 0.90f)
-                    mb.addBox(pos.x, y + 6.0f, pos.z, 3.8f, 2.2f, 3.8f, 0.92f, 0.24f, 0.22f)
+                    mb.addBox(pos.x, y + 2.8f, pos.z, 3.4f, 5.6f, 3.4f, 0.90f, 0.92f, 0.94f)
+                    mb.addBox(pos.x, y + 6.0f, pos.z, 3.8f, 2.2f, 3.8f, 0.94f, 0.26f, 0.22f)
                 }
                 LandmarkType.BEACH_UMBRELLAS -> {
-                    mb.addBox(pos.x, y + 1.5f, pos.z, 0.18f, 3.0f, 0.18f, 0.82f, 0.78f, 0.68f)
-                    val col = if (i % 2 == 0) floatArrayOf(0.95f, 0.36f, 0.22f) else floatArrayOf(0.08f, 0.68f, 0.88f)
-                    mb.addCone(pos.x, y + 2.5f, pos.z, 2.4f, 1.1f, 6, col[0], col[1], col[2])
+                    mb.addTaperedTrunk(pos.x, y, pos.z, 0.12f, 0.09f, 3.0f, 5, 0f, 0f, 0.82f, 0.78f, 0.68f)
+                    val col = if (i % 2 == 0) floatArrayOf(0.96f, 0.38f, 0.22f) else floatArrayOf(0.08f, 0.72f, 0.92f)
+                    mb.addPineTier(pos.x, y + 2.4f, pos.z, 2.4f, 1.0f, 8, 0f, col[0], col[1], col[2])
                 }
                 LandmarkType.STREETLIGHTS -> {
-                    mb.addBox(pos.x, y + 4.2f, pos.z, 0.28f, 8.4f, 0.28f, 0.26f, 0.30f, 0.36f)
-                    mb.addBox(pos.x, y + 8.3f, pos.z, 1.4f, 0.24f, 0.45f, biome.pylonLamp.r, biome.pylonLamp.g, biome.pylonLamp.b)
+                    mb.addBox(pos.x, y + 4.2f, pos.z, 0.28f, 8.4f, 0.28f, 0.28f, 0.32f, 0.38f)
+                    mb.addBox(pos.x, y + 8.3f, pos.z, 1.6f, 0.32f, 0.62f, biome.pylonLamp.r, biome.pylonLamp.g, biome.pylonLamp.b, a = 0f)
                 }
                 LandmarkType.MARKER_POSTS -> {
                     mb.addBox(pos.x, y + 0.9f, pos.z, 0.22f, 1.8f, 0.22f, 0.96f, 0.48f, 0.08f)
+                    mb.addBox(pos.x, y + 1.68f, pos.z, 0.28f, 0.24f, 0.28f, 1.0f, 0.88f, 0.32f, a = 0f)
                 }
                 else -> Unit
             }

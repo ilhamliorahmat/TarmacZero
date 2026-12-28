@@ -82,6 +82,9 @@ class GlRaceRenderer(
     private val offscreenTarget = OffscreenRenderTarget()
     private val weatherRenderer = WeatherEffectRenderer()
     private var importedAssets: ImportedAssetGpuSet? = null
+    private var proceduralTextures: ProceduralBiomeTextureSet? = null
+    private val nearestLampBuf = FloatArray(ShaderProgram.MAX_DYNAMIC_LAMPS * 3)
+    private val nearestLampDistSq = FloatArray(ShaderProgram.MAX_DYNAMIC_LAMPS)
     private var weatherTimeSec = 0f
 
     private val viewMatrix = FloatArray(16)
@@ -136,6 +139,8 @@ class GlRaceRenderer(
         garagePlatform = ProceduralGeometryFactory.buildGaragePlatform()
         importedAssets?.release()
         importedAssets = null
+        proceduralTextures?.release()
+        proceduralTextures = ProceduralTextureFactory.createAll()
         trackMeshes.values.forEach { it.release() }
         trackMeshes.clear()
         val initialTrack = TrackId.HIGHLAND
@@ -416,14 +421,40 @@ class GlRaceRenderer(
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         GLES30.glUniform3f(s.uLightDir, biome.lightX, biome.lightY, biome.lightZ)
+        GLES30.glUniform3f(s.uAmbientSky, biome.ambientSky.r, biome.ambientSky.g, biome.ambientSky.b)
+        GLES30.glUniform3f(s.uAmbientGround, biome.ambientGround.r, biome.ambientGround.g, biome.ambientGround.b)
+        GLES30.glUniform3f(s.uSunColor, biome.sunColor.r, biome.sunColor.g, biome.sunColor.b)
+        GLES30.glUniform1f(s.uExposure, biome.exposure)
+        GLES30.glUniform1f(s.uIsNight, if (biome.isNight) 1f else 0f)
         GLES30.glUniform3f(s.uCameraPos, camPosX, camPosY, camPosZ)
         GLES30.glUniform3f(s.uFogColor, sky.r, sky.g, sky.b)
         GLES30.glUniform1f(s.uFogStart, distParams.fogStart)
         GLES30.glUniform1f(s.uFogEnd, distParams.fogEnd)
 
+        // Upload up to 8 nearest streetlight bulb positions for local light pools
+        val lampCount = uploadNearestLamps(s, trackBundle.lampPositions, biome, focusCar?.x ?: camPosX, focusCar?.z ?: camPosZ)
+        if (lampCount > 0 && s.uLampColor >= 0) {
+            GLES30.glUniform3f(s.uLampColor, biome.pylonLamp.r, biome.pylonLamp.g, biome.pylonLamp.b)
+        }
+
+        // Forward player headlight cone at night
+        if (biome.isNight && focusCar != null && !isMenuOrbit) {
+            val hfx = sin(focusCar.headingYaw)
+            val hfz = cos(focusCar.headingYaw)
+            if (s.uHeadlightPos >= 0) {
+                GLES30.glUniform3f(s.uHeadlightPos, focusCar.x + hfx * 1.9f, focusCar.y + 0.85f, focusCar.z + hfz * 1.9f)
+            }
+            if (s.uHeadlightDir >= 0) {
+                GLES30.glUniform3f(s.uHeadlightDir, hfx, -0.14f, hfz)
+            }
+            if (s.uHeadlightActive >= 0) GLES30.glUniform1f(s.uHeadlightActive, 1f)
+        } else if (s.uHeadlightActive >= 0) {
+            GLES30.glUniform1f(s.uHeadlightActive, 0f)
+        }
+
         // Distance-culled chunked road & track geometry
         Matrix.setIdentityM(modelMatrix, 0)
-        val asphaltTex = importedAssets?.textures?.get(AssetSlot.ASPHALT_TEX)
+        val asphaltTex = importedAssets?.textures?.get(AssetSlot.ASPHALT_TEX) ?: proceduralTextures?.roadTex
         val chunkFar = distParams.farClip
         for (chunk in trackBundle.roadChunks) {
             val dx = chunk.centerX - camPosX
@@ -434,14 +465,15 @@ class GlRaceRenderer(
                 s,
                 chunk.mesh,
                 modelMatrix,
-                tintArgb = if (asphaltTex != null && !snap.trackId.isEndurance) 0xFFFFFFFF.toInt() else null,
+                tintArgb = null,
                 brakeGlow = 0f,
-                texture = if (snap.trackId.isEndurance) null else asphaltTex
+                texture = asphaltTex,
+                roughness = if (biome.isNight) 0.36f else 0.72f
             )
         }
 
         // Ground slab (snapped in UV-tile multiples around camera on huge loops so texture never swims)
-        val groundTex = importedAssets?.textures?.get(AssetSlot.GROUND_TEX)
+        val groundTex = importedAssets?.textures?.get(AssetSlot.GROUND_TEX) ?: proceduralTextures?.groundFor(biome)
         Matrix.setIdentityM(modelMatrix, 0)
         if (trackBundle.isLargeLoop) {
             val tile = 28f
@@ -453,9 +485,10 @@ class GlRaceRenderer(
             s,
             trackBundle.groundMesh,
             modelMatrix,
-            tintArgb = if (groundTex != null) 0xFFD8DDD6.toInt() else null,
+            tintArgb = null,
             brakeGlow = 0f,
-            texture = groundTex
+            texture = groundTex,
+            roughness = 0.88f
         )
 
         Matrix.setIdentityM(modelMatrix, 0)
@@ -465,6 +498,15 @@ class GlRaceRenderer(
             val limit = chunkFar + chunk.radius
             if (dx * dx + dz * dz > limit * limit) continue
             drawMesh(s, chunk.mesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
+        }
+
+        val facadeTex = proceduralTextures?.facadeFor(biome)
+        for (chunk in trackBundle.buildingChunks) {
+            val dx = chunk.centerX - camPosX
+            val dz = chunk.centerZ - camPosZ
+            val limit = chunkFar + chunk.radius
+            if (dx * dx + dz * dz > limit * limit) continue
+            drawMesh(s, chunk.mesh, modelMatrix, tintArgb = null, brakeGlow = 0f, texture = facadeTex, roughness = 0.38f)
         }
 
         // Distance-culled trackside procedural props
@@ -576,5 +618,54 @@ class GlRaceRenderer(
         GLES30.glUniform1f(s.uMetallic, metallic)
         GLES30.glUniform1f(s.uBrakeGlow, brakeGlow)
         mesh.draw()
+    }
+
+    private fun uploadNearestLamps(
+        s: ShaderProgram,
+        lamps: FloatArray,
+        biome: TrackBiome,
+        refX: Float,
+        refZ: Float
+    ): Int {
+        if (s.uLampCount < 0 || s.uLampPos < 0 || lamps.size < 3 || !biome.isNight) {
+            if (s.uLampCount >= 0) GLES30.glUniform1i(s.uLampCount, 0)
+            return 0
+        }
+        val maxL = ShaderProgram.MAX_DYNAMIC_LAMPS
+        for (k in 0 until maxL) nearestLampDistSq[k] = Float.MAX_VALUE
+        var count = 0
+        var i = 0
+        while (i + 2 < lamps.size) {
+            val lx = lamps[i]
+            val ly = lamps[i + 1]
+            val lz = lamps[i + 2]
+            val dx = lx - refX
+            val dz = lz - refZ
+            val dSq = dx * dx + dz * dz
+            if (dSq < 130f * 130f) {
+                var worstIdx = -1
+                var worstDist = dSq
+                for (k in 0 until maxL) {
+                    if (nearestLampDistSq[k] > worstDist) {
+                        worstDist = nearestLampDistSq[k]
+                        worstIdx = k
+                    }
+                }
+                if (worstIdx >= 0) {
+                    nearestLampDistSq[worstIdx] = dSq
+                    val b = worstIdx * 3
+                    nearestLampBuf[b] = lx
+                    nearestLampBuf[b + 1] = ly
+                    nearestLampBuf[b + 2] = lz
+                    if (count < maxL) count++
+                }
+            }
+            i += 3
+        }
+        GLES30.glUniform1i(s.uLampCount, count)
+        if (count > 0) {
+            GLES30.glUniform3fv(s.uLampPos, maxL, nearestLampBuf, 0)
+        }
+        return count
     }
 }

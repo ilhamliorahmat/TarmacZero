@@ -103,6 +103,10 @@ class GlTexture2D private constructor(val textureId: Int) {
 
             val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            return fromBitmap(bitmap, repeat)
+        }
+
+        fun fromBitmap(bitmap: android.graphics.Bitmap, repeat: Boolean): GlTexture2D? {
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
             val texId = ids[0]
@@ -224,7 +228,7 @@ class MeshBuilder(initialCapacityFloats: Int = 4096) {
         addTriangle(a, c, d, r, g, bl, al)
     }
 
-    fun addBox(cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, r: Float, g: Float, b: Float) {
+    fun addBox(cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, r: Float, g: Float, b: Float, a: Float = 1f) {
         val hx = sx * 0.5f
         val hy = sy * 0.5f
         val hz = sz * 0.5f
@@ -237,12 +241,185 @@ class MeshBuilder(initialCapacityFloats: Int = 4096) {
         val p111 = Vec3(cx + hx, cy + hy, cz + hz)
         val p011 = Vec3(cx - hx, cy + hy, cz + hz)
 
-        addQuad(p001, p101, p111, p011, r, g, b) // +Z front
-        addQuad(p100, p000, p010, p110, r, g, b) // -Z back
-        addQuad(p101, p100, p110, p111, r, g, b) // +X left
-        addQuad(p000, p001, p011, p010, r, g, b) // -X right
-        addQuad(p011, p111, p110, p010, r, g, b) // +Y top
-        addQuad(p000, p100, p101, p001, r, g, b) // -Y bottom
+        addQuad(p001, p101, p111, p011, r, g, b, a) // +Z front
+        addQuad(p100, p000, p010, p110, r, g, b, a) // -Z back
+        addQuad(p101, p100, p110, p111, r, g, b, a) // +X left
+        addQuad(p000, p001, p011, p010, r, g, b, a) // -X right
+        addQuad(p011, p111, p110, p010, r, g, b, a) // +Y top
+        addQuad(p000, p100, p101, p001, r, g, b, a) // -Y bottom
+    }
+
+    fun addTexturedBuildingBox(
+        cx: Float, cy: Float, cz: Float,
+        sx: Float, sy: Float, sz: Float,
+        r: Float, g: Float, b: Float,
+        wallAlpha: Float = 1f
+    ) {
+        val hx = sx * 0.5f
+        val hy = sy * 0.5f
+        val hz = sz * 0.5f
+        val p000 = Vec3(cx - hx, cy - hy, cz - hz)
+        val p100 = Vec3(cx + hx, cy - hy, cz - hz)
+        val p110 = Vec3(cx + hx, cy + hy, cz - hz)
+        val p010 = Vec3(cx - hx, cy + hy, cz - hz)
+        val p001 = Vec3(cx - hx, cy - hy, cz + hz)
+        val p101 = Vec3(cx + hx, cy - hy, cz + hz)
+        val p111 = Vec3(cx + hx, cy + hy, cz + hz)
+        val p011 = Vec3(cx - hx, cy + hy, cz + hz)
+        val uX = (sx / 10f).coerceAtLeast(1f)
+        val uZ = (sz / 10f).coerceAtLeast(1f)
+        val vH = (sy / 14f).coerceAtLeast(1f)
+
+        addQuadUv(p001, p101, p111, p011, 0f, vH, uX, vH, uX, 0f, 0f, 0f, r, g, b, wallAlpha)
+        addQuadUv(p100, p000, p010, p110, 0f, vH, uX, vH, uX, 0f, 0f, 0f, r, g, b, wallAlpha)
+        addQuadUv(p101, p100, p110, p111, 0f, vH, uZ, vH, uZ, 0f, 0f, 0f, r * 0.94f, g * 0.94f, b * 0.96f, wallAlpha)
+        addQuadUv(p000, p001, p011, p010, 0f, vH, uZ, vH, uZ, 0f, 0f, 0f, r * 0.94f, g * 0.94f, b * 0.96f, wallAlpha)
+        addQuad(p011, p111, p110, p010, r * 0.72f, g * 0.74f, b * 0.78f, 1f) // matte roof
+    }
+
+    fun addTaperedTrunk(
+        cx: Float, baseY: Float, cz: Float,
+        rBottom: Float, rTop: Float, height: Float,
+        sides: Int = 6,
+        leanX: Float = 0f, leanZ: Float = 0f,
+        r: Float, g: Float, b: Float
+    ) {
+        val segs = 2
+        for (k in 0 until segs) {
+            val t0 = k.toFloat() / segs
+            val t1 = (k + 1).toFloat() / segs
+            val y0 = baseY + height * t0
+            val y1 = baseY + height * t1
+            val ox0 = cx + leanX * t0 * t0
+            val oz0 = cz + leanZ * t0 * t0
+            val ox1 = cx + leanX * t1 * t1
+            val oz1 = cz + leanZ * t1 * t1
+            val rad0 = rBottom + (rTop - rBottom) * t0
+            val rad1 = rBottom + (rTop - rBottom) * t1
+            for (i in 0 until sides) {
+                val a0 = (i.toFloat() / sides) * (2f * PI.toFloat())
+                val a1 = ((i + 1).toFloat() / sides) * (2f * PI.toFloat())
+                val p00 = Vec3(ox0 + sin(a0) * rad0, y0, oz0 + cos(a0) * rad0)
+                val p10 = Vec3(ox0 + sin(a1) * rad0, y0, oz0 + cos(a1) * rad0)
+                val p11 = Vec3(ox1 + sin(a1) * rad1, y1, oz1 + cos(a1) * rad1)
+                val p01 = Vec3(ox1 + sin(a0) * rad1, y1, oz1 + cos(a0) * rad1)
+                val shade = if (i % 2 == 0) 1.0f else 0.86f
+                addQuad(p00, p10, p11, p01, r * shade, g * shade, b * shade)
+            }
+        }
+    }
+
+    /**
+     * Rounded multi-ring faceted foliage cluster (replaces sharp pointy cones for broadleaf/jungle trees).
+     */
+    fun addFoliagePuff(
+        cx: Float, cy: Float, cz: Float,
+        rx: Float, ry: Float, rz: Float,
+        r: Float, g: Float, b: Float,
+        lonSegs: Int = 7
+    ) {
+        val latRings = 3
+        val southPole = Vec3(cx, cy - ry * 0.82f, cz)
+        val northPole = Vec3(cx, cy + ry, cz)
+        val rings = Array(latRings) { ArrayList<Vec3>(lonSegs) }
+        for (ri in 0 until latRings) {
+            val phi = -0.52f + (ri.toFloat() / (latRings - 1)) * 1.18f
+            val yOff = sin(phi) * ry
+            val cPhi = cos(phi)
+            val wobble = if (ri == 1) 1.06f else 0.94f
+            for (si in 0 until lonSegs) {
+                val theta = (si.toFloat() / lonSegs) * (2f * PI.toFloat()) + ri * 0.25f
+                val bump = if ((si + ri) % 2 == 0) 1.05f else 0.93f
+                rings[ri].add(
+                    Vec3(
+                        cx + sin(theta) * rx * cPhi * wobble * bump,
+                        cy + yOff,
+                        cz + cos(theta) * rz * cPhi * wobble * bump
+                    )
+                )
+            }
+        }
+        // Bottom fan
+        for (si in 0 until lonSegs) {
+            val sn = (si + 1) % lonSegs
+            addTriangle(rings[0][sn], rings[0][si], southPole, r * 0.72f, g * 0.74f, b * 0.72f)
+        }
+        // Middle bands
+        for (ri in 0 until latRings - 1) {
+            val shade = 0.84f + ri * 0.14f
+            for (si in 0 until lonSegs) {
+                val sn = (si + 1) % lonSegs
+                addQuad(
+                    rings[ri][si], rings[ri][sn],
+                    rings[ri + 1][sn], rings[ri + 1][si],
+                    r * shade, g * shade, b * shade
+                )
+            }
+        }
+        // Top cap
+        for (si in 0 until lonSegs) {
+            val sn = (si + 1) % lonSegs
+            addTriangle(rings[latRings - 1][si], rings[latRings - 1][sn], northPole, (r * 1.10f).coerceAtMost(1f), (g * 1.10f).coerceAtMost(1f), (b * 1.06f).coerceAtMost(1f))
+        }
+    }
+
+    /**
+     * Scalloped conifer bough tier with alternating branch tips (natural pine silhouette).
+     */
+    fun addPineTier(
+        cx: Float, baseY: Float, cz: Float,
+        radius: Float, height: Float,
+        sides: Int = 8,
+        twistRad: Float = 0f,
+        r: Float, g: Float, b: Float
+    ) {
+        val apex = Vec3(cx, baseY + height, cz)
+        val innerR = radius * 0.68f
+        val droopY = baseY - height * 0.14f
+        val baseCenter = Vec3(cx, baseY + height * 0.08f, cz)
+        for (i in 0 until sides) {
+            val a0 = twistRad + (i.toFloat() / sides) * (2f * PI.toFloat())
+            val aMid = twistRad + ((i + 0.5f) / sides) * (2f * PI.toFloat())
+            val a1 = twistRad + ((i + 1).toFloat() / sides) * (2f * PI.toFloat())
+            val p0 = Vec3(cx + sin(a0) * radius, droopY, cz + cos(a0) * radius)
+            val pm = Vec3(cx + sin(aMid) * innerR, baseY + height * 0.10f, cz + cos(aMid) * innerR)
+            val p1 = Vec3(cx + sin(a1) * radius, droopY, cz + cos(a1) * radius)
+            val sh0 = if (i % 2 == 0) 1.0f else 0.86f
+            addTriangle(p0, pm, apex, r * sh0, g * sh0, b * sh0)
+            addTriangle(pm, p1, apex, r * sh0 * 0.94f, g * sh0 * 0.94f, b * sh0 * 0.94f)
+            // Underside fill so looking up from road never shows hollow boughs
+            addTriangle(pm, p0, baseCenter, r * 0.66f, g * 0.68f, b * 0.66f)
+            addTriangle(p1, pm, baseCenter, r * 0.66f, g * 0.68f, b * 0.66f)
+        }
+    }
+
+    /**
+     * Arching palm/banana frond blade built from 3 drooping segments.
+     */
+    fun addLeafFrond(
+        origin: Vec3,
+        yawRad: Float,
+        length: Float,
+        width: Float,
+        droop: Float,
+        r: Float, g: Float, b: Float
+    ) {
+        val fwd = Vec3(sin(yawRad), 0f, cos(yawRad))
+        val side = Vec3(-cos(yawRad), 0f, sin(yawRad))
+        val segs = 3
+        for (k in 0 until segs) {
+            val t0 = k.toFloat() / segs
+            val t1 = (k + 1).toFloat() / segs
+            val y0 = (sin(t0 * PI.toFloat() * 0.72f) * 0.45f - t0 * t0 * droop) * length * 0.55f
+            val y1 = (sin(t1 * PI.toFloat() * 0.72f) * 0.45f - t1 * t1 * droop) * length * 0.55f
+            val w0 = width * (if (k == 0) 0.55f else 1.0f - (t0 - 0.3f) * 0.45f)
+            val w1 = width * (if (k == segs - 1) 0.12f else 1.0f - (t1 - 0.2f) * 0.55f)
+            val c0 = origin + fwd * (length * t0) + Vec3(0f, y0, 0f)
+            val c1 = origin + fwd * (length * t1) + Vec3(0f, y1, 0f)
+            val shade = 0.88f + (1f - t0) * 0.14f
+            addQuad(c0 - side * w0, c0 + side * w0, c1 + side * w1, c1 - side * w1, r * shade, g * shade, b * shade)
+            addQuad(c0 + side * w0, c0 - side * w0, c1 - side * w1, c1 + side * w1, r * 0.76f, g * 0.78f, b * 0.74f)
+        }
     }
 
     fun addWheelCylinder(radius: Float, width: Float, segments: Int, tireR: Float, tireG: Float, tireB: Float, rimR: Float, rimG: Float, rimB: Float) {
@@ -348,7 +525,8 @@ class MeshBuilder(initialCapacityFloats: Int = 4096) {
         sz: Float,
         r: Float,
         g: Float,
-        b: Float
+        b: Float,
+        a: Float = 1f
     ) {
         val fFlat = Vec3(forward.x, 0f, forward.z).normalized()
         val yAxis = Vec3(0f, 1f, 0f)
@@ -371,12 +549,12 @@ class MeshBuilder(initialCapacityFloats: Int = 4096) {
         val p111 = corner(hx, hy, hz)
         val p011 = corner(-hx, hy, hz)
 
-        addQuad(p001, p101, p111, p011, r, g, b) // +Z front
-        addQuad(p100, p000, p010, p110, r, g, b) // -Z back
-        addQuad(p101, p100, p110, p111, r, g, b) // +X side
-        addQuad(p000, p001, p011, p010, r, g, b) // -X side
-        addQuad(p011, p111, p110, p010, r, g, b) // +Y top
-        addQuad(p000, p100, p101, p001, r, g, b) // -Y bottom
+        addQuad(p001, p101, p111, p011, r, g, b, a) // +Z front
+        addQuad(p100, p000, p010, p110, r, g, b, a) // -Z back
+        addQuad(p101, p100, p110, p111, r, g, b, a) // +X side
+        addQuad(p000, p001, p011, p010, r, g, b, a) // -X side
+        addQuad(p011, p111, p110, p010, r, g, b, a) // +Y top
+        addQuad(p000, p100, p101, p001, r, g, b, a) // -Y bottom
     }
 
     fun toFloatArray(): FloatArray = buffer.copyOf(size)
@@ -412,6 +590,7 @@ class TrackChunk(
 class TrackMeshBundle(
     val mainChunks: List<TrackChunk>,
     val roadChunks: List<TrackChunk>,
+    val buildingChunks: List<TrackChunk>,
     val groundMesh: GlMesh,
     val horizonRingMesh: GlMesh,
     val treeFallbackMesh: GlMesh,
@@ -419,12 +598,14 @@ class TrackMeshBundle(
     val pylonFallbackMesh: GlMesh,
     val grandstandFallbackMesh: GlMesh,
     val propAnchors: List<PropAnchor>,
+    val lampPositions: FloatArray,
     val recommendedFarClip: Float,
     val isLargeLoop: Boolean
 ) {
     fun release() {
         mainChunks.forEach { it.release() }
         roadChunks.forEach { it.release() }
+        buildingChunks.forEach { it.release() }
         groundMesh.release()
         horizonRingMesh.release()
         treeFallbackMesh.release()
@@ -568,14 +749,11 @@ object ProceduralGeometryFactory {
     fun buildTrackMesh(track: TrackDefinition, biome: TrackBiome = track.trackId.defaultBiome): TrackMeshBundle {
         val groundMb = MeshBuilder(128)
         val propAnchors = mutableListOf<PropAnchor>()
+        val lampPosList = ArrayList<Float>(512)
         val n = track.sampleCount
         val rw = track.roadHalfWidth
         val curbW = 0.85f
-        val railOffset = rw + curbW + 0.18f
-        val railThickness = 0.24f
-        val railHeight = 0.92f
-        val shoulderW = rw + 10.5f
-        val upH = Vec3(0f, railHeight, 0f)
+        val shoulderW = rw + 14.0f
         val upAxis = Vec3(0f, 1f, 0f)
 
         val propClearance = rw + curbW + 3.2f
@@ -590,13 +768,21 @@ object ProceduralGeometryFactory {
         val halfSpan = maxOf(halfSpanX, halfSpanZ)
         val isLargeLoop = halfSpan > 450f
 
+        val avgSegLen = (track.totalLength / n.coerceAtLeast(1)).coerceAtLeast(1f)
         val segsPerChunk = if (isEndurance) 24 else 28
-        val treeStep = if (isEndurance) maxOf(18, n / 64) else 8
-        val rockStep = if (isEndurance) maxOf(28, n / 42) else 15
-        val pylonStep = if (isEndurance) maxOf(24, n / 64) else if (isNightCity) 12 else 18
+        // Dense two-belt roadside & midground cadence sized in real meters
+        val treeStep = maxOf(2, (20f / avgSegLen).toInt()).coerceAtMost(6)
+        val rockStep = maxOf(3, (38f / avgSegLen).toInt()).coerceAtMost(10)
+        // Dense streetlights: ~30m alternating in Jakarta night, ~52m elsewhere
+        val pylonStep = if (isNightCity) {
+            maxOf(2, (30f / avgSegLen).toInt())
+        } else {
+            maxOf(3, (52f / avgSegLen).toInt())
+        }
 
         val mainChunks = mutableListOf<TrackChunk>()
         val roadChunks = mutableListOf<TrackChunk>()
+        val buildingChunks = mutableListOf<TrackChunk>()
         var chunkMb = MeshBuilder(6144)
         var chunkRoadMb = MeshBuilder(2048)
         var chunkMinX = Float.POSITIVE_INFINITY
@@ -724,42 +910,6 @@ object ProceduralGeometryFactory {
             if (!s0.nearShortcutMouth && !s1.nearShortcutMouth) {
                 chunkMb.addQuad(cl0Out, p0L, p1L, cl1Out, curbR, curbG, curbB)
                 chunkMb.addQuad(p0R, cr0Out, cr1Out, p1R, curbR, curbG, curbB)
-
-                // Solid double-sided guardrails with top cap
-                val railBand = i % 4 < 2
-                val railR = if (isCorner && railBand) biome.cornerCurbA.r else if (railBand) 0.84f else 0.68f
-                val railG = if (isCorner && railBand) biome.cornerCurbA.g else if (railBand) 0.86f else 0.71f
-                val railB = if (isCorner && railBand) biome.cornerCurbA.b else if (railBand) 0.89f else 0.75f
-                val capR = 0.24f
-                val capG = 0.27f
-                val capB = 0.31f
-
-                // Left barrier (-right)
-                val lIn0 = s0.position - s0.right * railOffset
-                val lIn1 = s1.position - s1.right * railOffset
-                val lOut0 = s0.position - s0.right * (railOffset + railThickness)
-                val lOut1 = s1.position - s1.right * (railOffset + railThickness)
-                chunkMb.addQuad(lIn0, lIn1, lIn1 + upH, lIn0 + upH, railR, railG, railB)
-                chunkMb.addQuad(lOut1, lOut0, lOut0 + upH, lOut1 + upH, railR * 0.82f, railG * 0.82f, railB * 0.82f)
-                chunkMb.addQuad(lOut0 + upH, lIn0 + upH, lIn1 + upH, lOut1 + upH, capR, capG, capB)
-
-                // Right barrier (+right)
-                val rIn0 = s0.position + s0.right * railOffset
-                val rIn1 = s1.position + s1.right * railOffset
-                val rOut0 = s0.position + s0.right * (railOffset + railThickness)
-                val rOut1 = s1.position + s1.right * (railOffset + railThickness)
-                chunkMb.addQuad(rIn1, rIn0, rIn0 + upH, rIn1 + upH, railR, railG, railB)
-                chunkMb.addQuad(rOut0, rOut1, rOut1 + upH, rOut0 + upH, railR * 0.82f, railG * 0.82f, railB * 0.82f)
-                chunkMb.addQuad(rIn0 + upH, rOut0 + upH, rOut1 + upH, rIn1 + upH, capR, capG, capB)
-
-                // Guardrail vertical support posts
-                if (i % 3 == 0) {
-                    val postMidOffset = railOffset + railThickness * 0.65f
-                    val pl = s0.position - s0.right * postMidOffset + Vec3(0f, railHeight * 0.48f, 0f)
-                    val pr = s0.position + s0.right * postMidOffset + Vec3(0f, railHeight * 0.48f, 0f)
-                    chunkMb.addOrientedBox(pl, s0.forward, 0.22f, railHeight + 0.14f, 0.22f, 0.22f, 0.25f, 0.29f)
-                    chunkMb.addOrientedBox(pr, s0.forward, 0.22f, railHeight + 0.14f, 0.22f, 0.22f, 0.25f, 0.29f)
-                }
             }
 
             // Compact collision-safe embankment shoulder (skipped for flat port quays / sandbox)
@@ -812,43 +962,50 @@ object ProceduralGeometryFactory {
                 }
             }
 
-            // Trackside scenery (spaced smartly on endurance loops to keep anchor counts lean)
-            val nearStartStraight = i < 12 || i > n - 12
-            if (!nearStartStraight && i % treeStep == 3 % treeStep) {
+            // Dense two-belt trackside scenery + alternating streetlights
+            val nearStartStraight = i < 8 || i > n - 8
+            if (!nearStartStraight && i % treeStep == 0) {
                 val side = if ((i / treeStep) % 2 == 0) 1f else -1f
-                val dist = rw + 5.6f + ((i * 17) % 5) * 0.65f
-                val pos = s0.position + s0.right * (side * dist) - Vec3(0f, 0.85f, 0f)
+                val dist = rw + 6.2f + ((i * 17) % 7) * 1.1f
+                val pos = s0.position + s0.right * (side * dist) - Vec3(0f, 0.35f, 0f)
                 if (isEndurance || hasRoadClearance(pos, i, propClearance, track)) {
                     val yaw = ((i * 53) % 360).toFloat()
-                    if ((isArid || isTundra) && (i / treeStep) % 3 != 0) {
-                        propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, yaw, if (isTundra) 1.25f else 1.0f))
+                    if ((isArid || isTundra) && (i / treeStep) % 3 == 2) {
+                        propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, yaw, if (isTundra) 1.25f else 1.05f))
                     } else {
                         val scale = when {
-                            isForest || isTundra -> 1.18f
-                            isArid -> 0.72f
+                            isForest -> 1.05f + ((i * 7) % 4) * 0.14f
+                            isTundra -> 1.0f + ((i * 5) % 4) * 0.12f
+                            isArid -> 0.85f
                             isCoastal -> 1.05f
-                            else -> 1.0f
+                            else -> 0.95f + ((i * 11) % 3) * 0.1f
                         }
                         propAnchors.add(PropAnchor(AssetSlot.TREE, pos.x, pos.y, pos.z, yaw, scale))
                     }
                 }
             }
 
-            if (!nearStartStraight && i % rockStep == 10 % rockStep) {
+            if (!nearStartStraight && i % rockStep == 1 % rockStep) {
                 val side = if ((i / rockStep) % 2 == 0) -1f else 1f
-                val pos = s0.position + s0.right * (side * (rw + 9.2f)) - Vec3(0f, 1.8f, 0f)
+                val pos = s0.position + s0.right * (side * (rw + 10.5f + ((i * 13) % 5) * 1.5f)) - Vec3(0f, 0.55f, 0f)
                 if (isEndurance || hasRoadClearance(pos, i, propClearance + 2.0f, track)) {
-                    propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, ((i * 37) % 360).toFloat(), 1.35f))
+                    propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, ((i * 37) % 360).toFloat(), 1.15f + ((i * 3) % 3) * 0.25f))
                 }
             }
 
-            if (!nearStartStraight && i % pylonStep == 0) {
-                val side = if ((i / pylonStep) % 2 == 0) 1f else -1f
-                val postPos = s0.position + s0.right * (side * (rw + curbW + 1.35f))
-                if (isEndurance || hasRoadClearance(postPos, i, rw + 1.4f, track)) {
-                    val baseYawDeg = Math.toDegrees(kotlin.math.atan2(s0.forward.x.toDouble(), s0.forward.z.toDouble())).toFloat()
-                    val pylonYaw = if (side > 0f) baseYawDeg else baseYawDeg + 180f
-                    propAnchors.add(PropAnchor(AssetSlot.PYLON, postPos.x, postPos.y, postPos.z, pylonYaw, 1.0f))
+            if (!nearStartStraight && i % pylonStep == 0 && !s0.nearShortcutMouth) {
+                val sides = if (isNightCity) listOf(-1f, 1f) else listOf(if ((i / pylonStep) % 2 == 0) 1f else -1f)
+                val baseYawDeg = Math.toDegrees(kotlin.math.atan2(s0.forward.x.toDouble(), s0.forward.z.toDouble())).toFloat()
+                for (side in sides) {
+                    val postPos = s0.position + s0.right * (side * (rw + curbW + 1.5f))
+                    if (isEndurance || hasRoadClearance(postPos, i, rw + 1.4f, track)) {
+                        val pylonYaw = if (side > 0f) baseYawDeg else baseYawDeg + 180f
+                        propAnchors.add(PropAnchor(AssetSlot.PYLON, postPos.x, postPos.y, postPos.z, pylonYaw, 1.0f))
+                        // Store world bulb coordinates for local dynamic streetlight pools
+                        lampPosList.add(postPos.x)
+                        lampPosList.add(postPos.y + 6.4f)
+                        lampPosList.add(postPos.z)
+                    }
                 }
             }
 
@@ -896,7 +1053,7 @@ object ProceduralGeometryFactory {
             }
         }
         flushChunk()
-        WorldLandmarkBuilder.emitWorldFeatures(track, biome, mainChunks)
+        WorldLandmarkBuilder.emitWorldFeatures(track, biome, mainChunks, buildingChunks)
 
         val cx = if (isLargeLoop) 0f else (track.minX + track.maxX) * 0.5f
         val cz = if (isLargeLoop) 0f else (track.minZ + track.maxZ) * 0.5f
@@ -951,24 +1108,66 @@ object ProceduralGeometryFactory {
             ringMb.addTriangle(p1, pPrev, subPeak, colSub.r * 0.94f, colSub.g * 0.94f, colSub.b * 0.94f)
         }
 
-        val treeMb = MeshBuilder(1024)
-        val trunkR = if (isArid) 0.44f else 0.34f
-        val trunkG = if (isArid) 0.31f else 0.23f
-        val trunkB = if (isArid) 0.20f else 0.16f
-        treeMb.addBox(0f, 1.0f, 0f, 0.52f, 2.0f, 0.52f, trunkR, trunkG, trunkB)
-        treeMb.addCone(0f, 1.8f, 0f, 2.05f, 4.1f, 6, biome.foliageA.r, biome.foliageA.g, biome.foliageA.b)
-        treeMb.addCone(0f, 3.55f, 0f, 1.42f, 3.1f, 6, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b)
+        // Biome-authentic multi-part tree silhouettes (zero single pointy cones)
+        val treeMb = MeshBuilder(2048)
+        val trunkR = if (isArid) 0.46f else 0.36f
+        val trunkG = if (isArid) 0.33f else 0.24f
+        val trunkB = if (isArid) 0.22f else 0.16f
+        val fA = biome.foliageA
+        val fB = biome.foliageB
+        when {
+            isCoastal -> {
+                // Curved palm trunk + arching layered fronds
+                treeMb.addTaperedTrunk(0f, 0f, 0f, 0.34f, 0.18f, 7.6f, 6, 0.75f, 0.25f, trunkR, trunkG, trunkB)
+                val crown = Vec3(0.75f, 7.5f, 0.25f)
+                for (k in 0 until 7) {
+                    val yaw = (k.toFloat() / 7f) * (2f * PI.toFloat())
+                    val fc = if (k % 2 == 0) fA else fB
+                    treeMb.addLeafFrond(crown, yaw, 3.6f, 0.58f, 0.72f, fc.r, fc.g, fc.b)
+                }
+                treeMb.addFoliagePuff(crown.x, crown.y - 0.25f, crown.z, 0.55f, 0.45f, 0.55f, trunkR * 0.9f, trunkG * 0.9f, trunkB * 0.8f, 5)
+            }
+            isTundra -> {
+                // Layered scalloped pine with snow-dusted bough tips
+                treeMb.addTaperedTrunk(0f, 0f, 0f, 0.38f, 0.12f, 5.2f, 6, 0f, 0f, trunkR, trunkG, trunkB)
+                treeMb.addPineTier(0f, 1.8f, 0f, 2.45f, 2.4f, 8, 0.0f, fA.r, fA.g, fA.b)
+                treeMb.addPineTier(0f, 3.1f, 0f, 1.95f, 2.2f, 8, 0.35f, fA.r * 1.05f, fA.g * 1.08f, fA.b * 1.08f)
+                treeMb.addPineTier(0f, 4.3f, 0f, 1.42f, 1.9f, 8, 0.7f, 0.78f, 0.88f, 0.95f)
+                treeMb.addPineTier(0f, 5.35f, 0f, 0.85f, 1.35f, 7, 1.05f, 0.90f, 0.95f, 0.99f)
+            }
+            isArid -> {
+                // Saguaro cactus silhouette with curved twin arms
+                treeMb.addTaperedTrunk(0f, 0f, 0f, 0.42f, 0.34f, 4.8f, 6, 0f, 0f, 0.24f, 0.52f, 0.24f)
+                treeMb.addFoliagePuff(0f, 4.8f, 0f, 0.36f, 0.36f, 0.36f, 0.28f, 0.58f, 0.26f, 6)
+                treeMb.addBox(0.72f, 2.7f, 0f, 0.9f, 0.44f, 0.44f, 0.24f, 0.50f, 0.24f)
+                treeMb.addTaperedTrunk(1.02f, 2.7f, 0f, 0.26f, 0.22f, 1.6f, 5, 0f, 0f, 0.26f, 0.54f, 0.24f)
+                treeMb.addBox(-0.66f, 2.15f, 0f, 0.82f, 0.42f, 0.42f, 0.24f, 0.50f, 0.24f)
+                treeMb.addTaperedTrunk(-0.92f, 2.15f, 0f, 0.24f, 0.20f, 1.35f, 5, 0f, 0f, 0.26f, 0.54f, 0.24f)
+            }
+            else -> {
+                // Rounded organic broadleaf tree (Highland, Jungle, Surabaya, Jakarta street trees)
+                treeMb.addTaperedTrunk(0f, 0f, 0f, 0.46f, 0.22f, 3.6f, 6, 0.16f, -0.10f, trunkR, trunkG, trunkB)
+                treeMb.addFoliagePuff(0.15f, 4.6f, -0.1f, 2.05f, 1.65f, 1.95f, fA.r, fA.g, fA.b, 7)
+                treeMb.addFoliagePuff(-1.15f, 3.9f, 0.72f, 1.38f, 1.18f, 1.35f, fB.r, fB.g, fB.b, 6)
+                treeMb.addFoliagePuff(1.22f, 4.0f, 0.65f, 1.32f, 1.15f, 1.28f, fA.r * 1.06f, fA.g * 1.08f, fA.b, 6)
+                treeMb.addFoliagePuff(0.25f, 4.2f, -1.25f, 1.28f, 1.08f, 1.22f, fB.r * 0.94f, fB.g * 0.96f, fB.b * 0.94f, 6)
+                treeMb.addFoliagePuff(0.10f, 5.55f, 0.05f, 1.25f, 1.05f, 1.20f, fB.r, fB.g, fB.b, 6)
+            }
+        }
 
-        val rockMb = MeshBuilder(512)
+        // Faceted multi-stone boulder cluster
+        val rockMb = MeshBuilder(768)
         val mA = biome.mountainA
         val mB = biome.mountainB
-        rockMb.addBox(0f, 1.0f, 0f, 2.8f, 2.2f, 2.6f, mA.r, mA.g, mA.b)
-        rockMb.addBox(0.35f, 2.35f, -0.25f, 1.9f, 1.1f, 1.8f, mB.r * 1.08f, mB.g * 1.06f, mB.b * 1.04f)
+        rockMb.addFoliagePuff(0f, 0.95f, 0f, 1.85f, 1.35f, 1.55f, mA.r, mA.g, mA.b, 6)
+        rockMb.addFoliagePuff(1.15f, 0.62f, 0.65f, 1.10f, 0.85f, 0.95f, mB.r * 1.05f, mB.g * 1.04f, mB.b * 1.02f, 5)
+        rockMb.addFoliagePuff(-0.95f, 0.50f, -0.55f, 0.95f, 0.72f, 0.88f, mA.r * 0.88f, mA.g * 0.88f, mA.b * 0.90f, 5)
 
+        // Bright emissive streetlight mast (alpha = 0f marks glowing luminaire housing)
         val pylonMb = MeshBuilder(512)
-        pylonMb.addBox(0f, 3.25f, 0f, 0.30f, 6.5f, 0.30f, 0.28f, 0.32f, 0.38f)
-        pylonMb.addBox(-0.85f, 6.42f, 0f, 1.75f, 0.22f, 0.34f, 0.24f, 0.27f, 0.32f)
-        pylonMb.addBox(-1.15f, 6.26f, 0f, 1.15f, 0.16f, 0.44f, biome.pylonLamp.r, biome.pylonLamp.g, biome.pylonLamp.b)
+        pylonMb.addBox(0f, 3.35f, 0f, 0.28f, 6.7f, 0.28f, 0.30f, 0.34f, 0.40f)
+        pylonMb.addBox(-0.95f, 6.62f, 0f, 1.95f, 0.22f, 0.32f, 0.26f, 0.30f, 0.36f)
+        pylonMb.addBox(-1.35f, 6.42f, 0f, 1.35f, 0.26f, 0.60f, biome.pylonLamp.r, biome.pylonLamp.g, biome.pylonLamp.b, a = 0f)
 
         val standMb = MeshBuilder(1024)
         standMb.addBox(0f, 0.9f, 0f, 5.8f, 1.8f, 26f, 0.26f, 0.29f, 0.34f)
@@ -976,11 +1175,12 @@ object ProceduralGeometryFactory {
         standMb.addBox(-2.0f, 3.4f, 0f, 2.2f, 1.2f, 26f, biome.gantryAccent.r * 0.85f, biome.gantryAccent.g * 0.85f, biome.gantryAccent.b * 0.85f)
         standMb.addBox(-3.0f, 4.4f, 0f, 0.45f, 7.2f, 26.4f, 0.18f, 0.21f, 0.25f)
         standMb.addBox(-0.4f, 7.9f, 0f, 6.8f, 0.45f, 27.2f, 0.88f, 0.90f, 0.92f)
-        standMb.addBox(2.95f, 7.9f, 0f, 0.28f, 0.58f, 27.2f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b)
+        standMb.addBox(2.95f, 7.9f, 0f, 0.28f, 0.58f, 27.2f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b, a = 0f)
 
         return TrackMeshBundle(
             mainChunks = mainChunks,
             roadChunks = roadChunks,
+            buildingChunks = buildingChunks,
             groundMesh = GlMesh(groundMb.toFloatArray()),
             horizonRingMesh = GlMesh(ringMb.toFloatArray()),
             treeFallbackMesh = GlMesh(treeMb.toFloatArray()),
@@ -988,6 +1188,7 @@ object ProceduralGeometryFactory {
             pylonFallbackMesh = GlMesh(pylonMb.toFloatArray()),
             grandstandFallbackMesh = GlMesh(standMb.toFloatArray()),
             propAnchors = propAnchors,
+            lampPositions = lampPosList.toFloatArray(),
             recommendedFarClip = recommendedFarClip,
             isLargeLoop = isLargeLoop
         )

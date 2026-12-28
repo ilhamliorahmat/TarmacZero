@@ -276,7 +276,13 @@ class GameEngine(context: Context) {
             playerCar.resetOnGrid(activeTrack, 0)
             activeCars.add(playerCar)
 
-            val aiMatches = CarCatalog.matchAiOpponents(p.activeTp, count = 3, installedPackCarIds = _loadedPackCarIds.value)
+            val aiMatches = CarCatalog.matchAiOpponents(
+                playerTp = p.activeTp,
+                count = 3,
+                installedPackCarIds = _loadedPackCarIds.value,
+                excludeCarId = activeSpec.id,
+                random = kotlin.random.Random(System.nanoTime())
+            )
             for (i in 0 until 3) {
                 val (body, accent) = CarPalettes.aiColors[i]
                 val (aiSpec, aiTp) = aiMatches[i]
@@ -415,7 +421,9 @@ class GameEngine(context: Context) {
                 val aiMatches = CarCatalog.matchAiOpponents(
                     playerTp = p.activeTp,
                     count = 3,
-                    installedPackCarIds = _loadedPackCarIds.value
+                    installedPackCarIds = _loadedPackCarIds.value,
+                    excludeCarId = activeSpec.id,
+                    random = kotlin.random.Random(System.nanoTime())
                 )
                 for (i in 0 until 3) {
                     val (body, accent) = CarPalettes.aiColors[i]
@@ -481,15 +489,36 @@ class GameEngine(context: Context) {
             aiControllers.clear()
             localCarId = myPlayerId
 
-            lobbyPlayers.sortedBy { slotMap[it.playerId] ?: it.slot }.forEachIndexed { idx, lp ->
+            val activeSpec = p.activeCarSpec
+            val sortedLobby = lobbyPlayers.sortedBy { slotMap[it.playerId] ?: it.slot }
+            val aiCount = sortedLobby.count { it.isAi }
+            val lanAiMatches = if (aiCount > 0) {
+                CarCatalog.matchAiOpponents(
+                    playerTp = p.activeTp,
+                    count = aiCount,
+                    installedPackCarIds = _loadedPackCarIds.value,
+                    excludeCarId = activeSpec.id,
+                    random = kotlin.random.Random(System.nanoTime() xor startPacket.countdownMs.toLong())
+                )
+            } else {
+                emptyList()
+            }
+            var aiMatchIdx = 0
+
+            sortedLobby.forEachIndexed { idx, lp ->
                 val isLocal = lp.playerId == myPlayerId
                 val isHostOwnedAi = lp.isAi && isHost
                 val isRemote = !isLocal && !isHostOwnedAi
-                val activeSpec = p.activeCarSpec
+                val aiMatch = if (lp.isAi) lanAiMatches[aiMatchIdx++ % lanAiMatches.size] else null
                 val tuning = when {
                     isLocal -> VehicleTuning.fromCarSpecAndUpgrades(activeSpec, p.upgradesFor(activeSpec.id))
-                    lp.isAi -> VehicleTuning.forAiAtTp(activeSpec, p.activeTp, 0.91f + (idx % 3) * 0.03f)
+                    aiMatch != null -> VehicleTuning.forAiAtTp(aiMatch.first, aiMatch.second, 0.91f + (idx % 3) * 0.03f)
                     else -> VehicleTuning.fromCarSpecAndUpgrades(activeSpec, p.upgradesFor(activeSpec.id))
+                }
+                val carSkinId = when {
+                    isLocal -> activeSpec.id
+                    aiMatch != null -> aiMatch.first.id
+                    else -> CarCatalog.STARTER_CAR_ID
                 }
                 val car = CarPhysicsState(
                     id = lp.playerId,
@@ -500,9 +529,9 @@ class GameEngine(context: Context) {
                     isAi = isHostOwnedAi,
                     isRemote = isRemote,
                     tuning = tuning,
-                    skinId = if (isLocal) activeSpec.id else CarCatalog.STARTER_CAR_ID,
+                    skinId = carSkinId,
                     tintArgb = if (isLocal) p.tintFor(activeSpec.id) else null,
-                    skinHull = skinHullFor(if (isLocal) activeSpec.id else CarCatalog.STARTER_CAR_ID)
+                    skinHull = skinHullFor(carSkinId)
                 )
                 car.resetOnGrid(activeTrack, slotMap[lp.playerId] ?: idx)
                 activeCars.add(car)
@@ -1413,6 +1442,8 @@ class GameEngine(context: Context) {
                 activeSurfaceLabel = local?.activeSurfaceLabel ?: "",
                 jumpBadge = local?.activeJumpBadge,
                 shortcutActive = local?.onShortcut ?: false,
+                offTrackMeters = local?.offTrackMeters ?: 0f,
+                offTrackPenaltyPct = local?.offTrackPenaltyPct ?: 0,
                 inputMode = inputManager.inputMode.value,
                 controlScheme = inputManager.effectiveControlScheme(),
                 touchLayout = p.controls.touchLayout,

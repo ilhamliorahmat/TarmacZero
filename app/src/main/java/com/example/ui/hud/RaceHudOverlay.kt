@@ -372,6 +372,21 @@ fun RaceHudOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (hud.offTrackMeters > 0.5f && hud.offTrackPenaltyPct > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(slant)
+                                .background(DangerRed.copy(alpha = 0.92f))
+                                .padding(horizontal = 7.dp, vertical = 1.dp)
+                                .testTag("hud_off_track_badge")
+                        ) {
+                            Text(
+                                text = "OFF ${hud.offTrackMeters.toInt()}m -${hud.offTrackPenaltyPct}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AsphaltWhite
+                            )
+                        }
+                    }
                     if (hud.shortcutActive) {
                         Box(
                             modifier = Modifier
@@ -380,7 +395,7 @@ fun RaceHudOverlay(
                                 .padding(horizontal = 7.dp, vertical = 1.dp)
                         ) {
                             Text(
-                                text = "SHORTCUT",
+                                text = "SHORTCUT -5%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TarmacDeep
                             )

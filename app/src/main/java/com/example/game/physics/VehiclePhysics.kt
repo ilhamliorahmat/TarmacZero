@@ -119,6 +119,8 @@ class CarPhysicsState(
     var shortcutT: Float = 0f
     var activeJumpBadge: String? = null
     var activeSurfaceLabel: String = ""
+    var offTrackMeters: Float = 0f
+    var offTrackPenaltyPct: Int = 0
 
     // Progress & timing (Double seconds avoids 60 Hz truncation drift)
     var sampleIndex: Int = 0
@@ -175,6 +177,8 @@ class CarPhysicsState(
         shortcutT = 0f
         activeJumpBadge = null
         activeSurfaceLabel = track.samples.firstOrNull()?.surface?.displayName.orEmpty()
+        offTrackMeters = 0f
+        offTrackPenaltyPct = 0
         capturePrevPose()
         val proj = track.projectPoint(x, z, null)
         sampleIndex = proj.sampleIndex
@@ -209,6 +213,21 @@ object VehiclePhysics {
     private const val WALL_BOUNCE = 0.22f
     private const val WALL_SCRAPE_DRAG_PER_SEC = 2.4f
     private const val CAR_BUMP_RESTITUTION = 0.28f
+    const val OFF_TRACK_PENALTY_PER_METER = 0.02f
+    const val OFF_TRACK_PENALTY_CAP = 0.60f
+    const val SHORTCUT_SPEED_MULTIPLIER = 0.95f
+    private const val WORLD_SAFETY_LEASH_M = 120f
+
+    fun offTrackPenaltyFraction(offTrackMeters: Float): Float {
+        if (offTrackMeters <= 0f) return 0f
+        return (offTrackMeters * OFF_TRACK_PENALTY_PER_METER).coerceIn(0f, OFF_TRACK_PENALTY_CAP)
+    }
+
+    fun effectiveSpeedMultiplier(offTrackMeters: Float, onShortcut: Boolean): Float {
+        val offMult = 1f - offTrackPenaltyFraction(offTrackMeters)
+        val scMult = if (onShortcut) SHORTCUT_SPEED_MULTIPLIER else 1f
+        return offMult * scMult
+    }
 
     // Reusable SAT scratch buffers (physics runs under simLock; zero GC allocation)
     private val hullAx = FloatArray(CarSkinHull.MAX_HULL_VERTICES + 4)
@@ -367,9 +386,10 @@ object VehiclePhysics {
         car.x += car.vx * dt
         car.z += car.vz * dt
 
-        // Track projection (supports entering/exiting chord shortcuts + main spline)
+        // Track projection (supports entering/exiting chord shortcuts + free off-track driving without guardrails)
         var effectiveSample: com.example.game.track.TrackSample
         var effectiveNormProgress: Float
+        var activeShortcutProj: com.example.game.track.TrackProjection? = null
         var activeShortcut = if (car.onShortcut && car.activeShortcutIndex in track.shortcuts.indices) {
             track.shortcuts[car.activeShortcutIndex]
         } else {
@@ -378,13 +398,13 @@ object VehiclePhysics {
 
         val mainProj = track.projectPoint(car.x, car.z, car.sampleIndex)
         if (activeShortcut == null && track.shortcuts.isNotEmpty() && !mainProj.sample.inGap) {
-            // Allow smooth entry onto a nearby shortcut when close to its mouth/body
             for (sc in track.shortcuts) {
                 val scProj = sc.projectPoint(car.x, car.z)
-                val scLimit = sc.halfWidth + 2.2f
+                val scLimit = sc.halfWidth + 2.4f
                 val mainEdgeDist = abs(mainProj.lateralOffset)
                 if (scProj.distanceSq <= scLimit * scLimit && mainEdgeDist > track.roadHalfWidth * 0.45f) {
                     activeShortcut = sc
+                    activeShortcutProj = scProj
                     car.onShortcut = true
                     car.activeShortcutIndex = sc.index
                     break
@@ -392,30 +412,23 @@ object VehiclePhysics {
             }
         }
 
+        var offTrackMeters = 0f
         if (activeShortcut != null) {
-            val scProj = activeShortcut.projectPoint(car.x, car.z)
-            val distFromSc = sqrt(scProj.distanceSq)
-            val scLimit = activeShortcut.halfWidth + CarSkinHull.GUARDRAIL_INNER_OFFSET * 0.85f
-            if (scProj.sample.index >= 4 && scProj.sample.nearShortcutMouth && mainProj.distanceSq < (track.roadHalfWidth * 0.85f).let { it * it }) {
+            val scProj = activeShortcutProj ?: activeShortcut.projectPoint(car.x, car.z)
+            activeShortcutProj = scProj
+            if (scProj.sample.index >= 8 && scProj.sample.nearShortcutMouth && mainProj.distanceSq < (track.roadHalfWidth * 0.90f).let { it * it }) {
                 // Rejoined main road cleanly
                 car.onShortcut = false
                 car.activeShortcutIndex = -1
                 car.shortcutT = 0f
                 activeShortcut = null
+                activeShortcutProj = null
                 car.sampleIndex = mainProj.sampleIndex
                 effectiveSample = mainProj.sample
                 effectiveNormProgress = mainProj.normalizedProgress
-                clampToGuardrail(car, track, applyBounce = true, dt = dt, cachedProj = mainProj)
+                offTrackMeters = max(0f, abs(mainProj.lateralOffset) - track.roadHalfWidth)
             } else {
-                // Stay bounded gently inside shortcut corridor
-                if (distFromSc > scLimit && !scProj.sample.nearShortcutMouth) {
-                    val pushSide = if (scProj.lateralOffset >= 0f) 1f else -1f
-                    val pushBack = abs(scProj.lateralOffset) - scLimit
-                    if (pushBack > 0f) {
-                        car.x -= scProj.sample.right.x * pushSide * pushBack
-                        car.z -= scProj.sample.right.z * pushSide * pushBack
-                    }
-                }
+                offTrackMeters = max(0f, abs(scProj.lateralOffset) - activeShortcut.halfWidth)
                 car.shortcutT = scProj.normalizedProgress
                 car.sampleIndex = track.sampleIndexAtT(scProj.normalizedProgress)
                 effectiveSample = scProj.sample
@@ -425,10 +438,36 @@ object VehiclePhysics {
             car.sampleIndex = mainProj.sampleIndex
             effectiveSample = mainProj.sample
             effectiveNormProgress = mainProj.normalizedProgress
-            if (!effectiveSample.inGap) {
-                clampToGuardrail(car, track, applyBounce = true, dt = dt, cachedProj = mainProj)
+            offTrackMeters = if (effectiveSample.inGap) {
+                0f
+            } else {
+                max(0f, abs(mainProj.lateralOffset) - track.roadHalfWidth)
+            }
+            // Soft distant world edge leash so players never drive off the ground plane
+            if (abs(mainProj.lateralOffset) > WORLD_SAFETY_LEASH_M) {
+                val pushSide = if (mainProj.lateralOffset >= 0f) 1f else -1f
+                val pushBack = abs(mainProj.lateralOffset) - WORLD_SAFETY_LEASH_M
+                car.x -= mainProj.sample.right.x * pushSide * pushBack
+                car.z -= mainProj.sample.right.z * pushSide * pushBack
             }
         }
+
+        // Apply smooth distance-based off-track speed penalty (2% per m, capped at 60%) & 5% shortcut penalty
+        val penaltyFrac = offTrackPenaltyFraction(offTrackMeters)
+        val speedMult = effectiveSpeedMultiplier(offTrackMeters, car.onShortcut)
+        val effectiveMaxSpeed = car.tuning.maxForwardSpeedMps * speedMult
+        val currentFwdSpeed = car.vx * nfx + car.vz * nfz
+        if (!car.finished && currentFwdSpeed > effectiveMaxSpeed) {
+            val decelRate = if (offTrackMeters > 0.05f) 4.2f else 3.0f
+            val blend = min(1f, decelRate * dt)
+            val dampedSpeed = currentFwdSpeed + (effectiveMaxSpeed - currentFwdSpeed) * blend
+            val scale = if (currentFwdSpeed > 0.01f) dampedSpeed / currentFwdSpeed else 1f
+            car.vx *= scale
+            car.vz *= scale
+            forwardVel = dampedSpeed
+        }
+        car.offTrackMeters = offTrackMeters
+        car.offTrackPenaltyPct = (penaltyFrac * 100f).toInt().coerceIn(0, 60)
 
         // Jump airborne state & parabolic flight height
         val jump = track.jump
@@ -440,19 +479,26 @@ object VehiclePhysics {
         car.activeJumpBadge = if (inAirGap || onJumpRamp) jump?.badge else null
         car.activeSurfaceLabel = if (car.onShortcut && activeShortcut != null) {
             activeShortcut.spec.label
+        } else if (offTrackMeters > 0.5f) {
+            "Off-Track (-${car.offTrackPenaltyPct}%)"
         } else {
             effectiveSample.surface.displayName
         }
 
-        // Smooth elevation & slope pitch (interpolated between spline samples)
-        val targetY = if (car.onShortcut) {
-            effectiveSample.position.y
+        // Smooth elevation & slope pitch (interpolated continuously on both main road and shortcuts)
+        val targetY = if (car.onShortcut && activeShortcut != null && activeShortcutProj != null) {
+            activeShortcut.interpolatedHeightAt(car.x, car.z, activeShortcutProj)
         } else if (inAirGap && jump != null) {
             effectiveSample.baseY + jump.airborneArcOffsetAt(effectiveSample.t)
         } else {
-            TrackGenerator.groundHeightInterpolated(track, car.x, car.z, car.sampleIndex)
+            TrackGenerator.surfaceHeightAt(track, car.x, car.z, car.sampleIndex, offTrackMeters)
         }
-        car.y += (targetY - car.y) * min(1f, if (inAirGap) 26f * dt else 22f * dt)
+        val yLerpRate = when {
+            inAirGap -> 26f * dt
+            car.onShortcut -> 14f * dt
+            else -> 18f * dt
+        }
+        car.y += (targetY - car.y) * min(1f, yLerpRate)
         val targetPitch = if (inAirGap && jump != null) {
             val u = ((effectiveSample.t - jump.gapStartT) / (jump.gapEndT - jump.gapStartT).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
             ((u - 0.5f) * 0.28f)
@@ -467,7 +513,7 @@ object VehiclePhysics {
                 (lateralVel * -0.008f).coerceIn(-0.08f, 0.08f)
         }
 
-        car.pitch += (targetPitch - car.pitch) * min(1f, 10f * dt)
+        car.pitch += (targetPitch - car.pitch) * min(1f, 8f * dt)
         car.roll += (targetRoll - car.roll) * min(1f, 10f * dt)
 
         val targetWheelSteer = -steerInput * 0.48f
@@ -669,10 +715,13 @@ object VehiclePhysics {
                 }
             }
         }
+        // Guardrails removed: collisions resolve freely without clamping back onto tarmac.
         if (anyCollided && track != null) {
             for (car in cars) {
                 if (!car.isRemote && car.remoteConnected) {
-                    clampToGuardrail(car, track, applyBounce = false)
+                    val p = track.projectPoint(car.x, car.z, car.sampleIndex)
+                    car.sampleIndex = p.sampleIndex
+                    car.offTrackMeters = max(0f, abs(p.lateralOffset) - track.roadHalfWidth)
                 }
             }
         }

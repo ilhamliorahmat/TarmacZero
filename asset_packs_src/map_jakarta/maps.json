@@ -53,8 +53,8 @@
       "props": [
         { "type": "monas", "count": 1, "worldX": -48, "worldZ": -477, "label": "Monas" },
         { "type": "bundaran_hi", "count": 1, "worldX": 143, "worldZ": -1239, "label": "Bundaran HI" },
-        { "type": "skyscrapers", "count": 78, "minOffset": 34, "maxOffset": 150 },
-        { "type": "streetlights", "count": 100, "minOffset": 9, "maxOffset": 11 },
+        { "type": "skyscrapers", "count": 115, "minOffset": 34, "maxOffset": 150 },
+        { "type": "streetlights", "count": 220, "minOffset": 9, "maxOffset": 11 },
         { "type": "gantry_sign", "count": 1, "tPos": 0.08, "label": "SUDIRMAN" },
         { "type": "gantry_sign", "count": 1, "tPos": 0.34, "label": "TRANSJAKARTA" },
         { "type": "gantry_sign", "count": 1, "tPos": 0.68, "label": "SENAYAN" }

@@ -2,7 +2,7 @@
 
 3D procedural low-poly arcade racing game built with Kotlin, Jetpack Compose, Material 3, and OpenGL ES 3.0. Zero external 3D asset files.
 
-**Current Version:** `0.2.3.0 (Beta)`
+**Current Version:** `0.2.3.1 (Beta)`
 
 ## Features
 
@@ -45,6 +45,7 @@ During active early development, builds use the **`0.2.x.x (Beta)`** track. Rele
 
 ### Recent Milestones
 
+- **`0.2.3.1 (Beta)`:** Brightened global lighting and Jakarta night visuals with dynamic streetlight pools, headlight beam, emissive lamps/windows, procedural road/ground/facade textures, multi-part trees and skyscrapers, denser biome scenery belts, removed guardrails with distance-based off-track speed penalty (`2%` per meter, capped at `60%`), smoothed shortcut elevation with a `5%` speed penalty, and shuffled strict same-class AI car matching.
 - **`0.2.3.0 (Beta)`:** Replaced legacy circuits with a full data-driven 9-biome `12 km` circuit architecture (`Highland` built-in with starter car **Tarmac Wheelers**; 8 biome map packs and additional vehicles distributed as independent modular DLC packs under `asset_packs_src/`). Added 17 road surfaces, 10 weather modes, driveable chord shortcuts with omitted mouth curbs, parabolic airborne jump arcs with ramp piers and HUD jump badges, parameterized city/coastal/desert/jungle/tundra landmarks, multi-pack merging, category filter pills, and batch **Install All** support in **Settings -> Assets**.
 - **`0.2.2.0 (Beta)`:** Moved to 100% procedural 3D geometry by removing all `.glb`/`.obj` model files and loaders in favor of parametric low-poly vehicle blueprints (`ProceduralCarBlueprint`, `ProceduralCarBuilder`). Upgraded the in-app downloader to `schemaVersion: 2` data packs with Available vs Installed catalog browsing, per-part multi-origin HTTPS failover, byte-level progress bars, cancellation, collapsed Advanced Sources, and subtle update indicator dots.
 - **`0.2.1.0 (Beta)`:** Introduced mixed-surface endurance loops, chunked distance-culled OpenGL ES 3.0 rendering with camera-anchored ground and horizon rings, lightweight weather particle effects, a dedicated **Free Play** screen, and momentum-preserving drift handling.

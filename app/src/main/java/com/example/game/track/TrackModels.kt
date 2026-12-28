@@ -83,6 +83,31 @@ data class TrackShortcutRuntime(
             normalizedProgress = normProgress
         )
     }
+
+    /**
+     * Smoothly interpolates vertical height along the two bracketing shortcut samples
+     * so driving shortcuts across hills never snaps or bounces at discrete sample edges.
+     */
+    fun interpolatedHeightAt(x: Float, z: Float, proj: TrackProjection): Float {
+        if (samples.size < 2) return proj.sample.position.y
+        val idx = proj.sampleIndex.coerceIn(0, samples.lastIndex)
+        val curr = samples[idx]
+        val dx = x - curr.position.x
+        val dz = z - curr.position.z
+        val along = dx * curr.forward.x + dz * curr.forward.z
+        val neighborIdx = when {
+            along >= 0f && idx < samples.lastIndex -> idx + 1
+            along < 0f && idx > 0 -> idx - 1
+            else -> return curr.position.y
+        }
+        val neighbor = samples[neighborIdx]
+        val segDx = neighbor.position.x - curr.position.x
+        val segDz = neighbor.position.z - curr.position.z
+        val segLenSq = segDx * segDx + segDz * segDz
+        if (segLenSq < 1e-4f) return curr.position.y
+        val t = ((dx * segDx + dz * segDz) / segLenSq).coerceIn(0f, 1f)
+        return curr.position.y + (neighbor.position.y - curr.position.y) * t
+    }
 }
 
 data class TrackDefinition(
