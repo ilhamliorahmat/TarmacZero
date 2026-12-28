@@ -16,8 +16,15 @@ android {
     applicationId = "com.aistudio.tarmaczero.rzqkvm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "0.2.0.0 (Beta)"
+    versionCode = 8
+    versionName = "0.2.0.1 (Beta)"
+
+    val defaultFallbackManifestUrl = (
+      project.findProperty("defaultFallbackManifestUrl")?.toString()
+        ?: System.getenv("DEFAULT_FALLBACK_MANIFEST_URL")
+        ?: ""
+    ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+    buildConfigField("String", "DEFAULT_FALLBACK_MANIFEST_URL", "\"$defaultFallbackManifestUrl\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

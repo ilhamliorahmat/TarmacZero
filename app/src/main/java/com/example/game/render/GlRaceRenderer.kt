@@ -511,10 +511,10 @@ class GlRaceRenderer(
             packAnchors.map { floatArrayOf(it.x, it.y, it.z, if (it.isFront) 1f else 0f) }.toTypedArray()
         } else {
             arrayOf(
-                floatArrayOf(0.95f, 0.38f, 1.24f, 1f),
-                floatArrayOf(-0.95f, 0.38f, 1.24f, 1f),
-                floatArrayOf(0.96f, 0.38f, -1.26f, 0f),
-                floatArrayOf(-0.96f, 0.38f, -1.26f, 0f)
+                floatArrayOf(0.78f, 0.33f, 1.25f, 1f),
+                floatArrayOf(-0.78f, 0.33f, 1.25f, 1f),
+                floatArrayOf(0.78f, 0.33f, -1.25f, 0f),
+                floatArrayOf(-0.78f, 0.33f, -1.25f, 0f)
             )
         }
         for (c in corners) {

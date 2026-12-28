@@ -105,7 +105,7 @@ def upload_site(ftp: ftplib.FTP, local_dir: Path, remote_dir: str) -> None:
         remote_sub = base_remote if rel_dir == "." else posixpath.join(base_remote, rel_dir)
         ensure_remote_dir(ftp, remote_sub)
         for name in files:
-            if name == ".nojekyll":
+            if name == ".nojekyll" or name.lower() == "tarmaczero.apk":
                 continue
             local_file = Path(root) / name
             print(f"Uploading site file: {local_file.relative_to(local_dir).as_posix()}")

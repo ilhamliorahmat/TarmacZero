@@ -445,51 +445,52 @@ class TrackMeshBundle(
 object ProceduralGeometryFactory {
 
     fun buildCarMeshes(): CarMeshSet {
+        // Sized to match the 4.20m split GLB fleet average (L=4.20m, W=1.84m, H=1.32m, wheel R=0.33m W=0.22m)
         // 1. Body shell (tinted per car body color)
         val body = MeshBuilder()
-        body.addBox(0f, 0.54f, 0f, 1.92f, 0.44f, 4.18f, 1f, 1f, 1f)         // main lower chassis
-        body.addBox(0f, 0.78f, 1.15f, 1.76f, 0.22f, 1.55f, 0.94f, 0.94f, 0.94f) // hood slope block
-        body.addBox(0f, 0.80f, -1.32f, 1.82f, 0.24f, 1.25f, 0.96f, 0.96f, 0.96f) // rear deck
-        body.addBox(0f, 1.07f, -0.18f, 1.48f, 0.42f, 1.72f, 0.98f, 0.98f, 0.98f) // cabin roof shell
-        body.addBox(0.92f, 0.62f, 1.22f, 0.20f, 0.32f, 0.96f, 0.9f, 0.9f, 0.9f)  // left fender flare
-        body.addBox(-0.92f, 0.62f, 1.22f, 0.20f, 0.32f, 0.96f, 0.9f, 0.9f, 0.9f) // right fender flare
-        body.addBox(0.92f, 0.64f, -1.24f, 0.22f, 0.36f, 0.98f, 0.9f, 0.9f, 0.9f) // left rear flare
-        body.addBox(-0.92f, 0.64f, -1.24f, 0.22f, 0.36f, 0.98f, 0.9f, 0.9f, 0.9f) // right rear flare
+        body.addBox(0f, 0.50f, 0f, 1.68f, 0.42f, 3.96f, 1f, 1f, 1f)             // main lower chassis
+        body.addBox(0f, 0.72f, 1.09f, 1.54f, 0.21f, 1.48f, 0.94f, 0.94f, 0.94f)  // hood slope block
+        body.addBox(0f, 0.74f, -1.25f, 1.60f, 0.23f, 1.20f, 0.96f, 0.96f, 0.96f) // rear deck
+        body.addBox(0f, 1.01f, -0.17f, 1.32f, 0.40f, 1.62f, 0.98f, 0.98f, 0.98f) // cabin roof shell
+        body.addBox(0.83f, 0.57f, 1.22f, 0.18f, 0.30f, 0.88f, 0.9f, 0.9f, 0.9f)  // left front fender flare
+        body.addBox(-0.83f, 0.57f, 1.22f, 0.18f, 0.30f, 0.88f, 0.9f, 0.9f, 0.9f) // right front fender flare
+        body.addBox(0.83f, 0.59f, -1.22f, 0.18f, 0.34f, 0.90f, 0.9f, 0.9f, 0.9f) // left rear flare
+        body.addBox(-0.83f, 0.59f, -1.22f, 0.18f, 0.34f, 0.90f, 0.9f, 0.9f, 0.9f)// right rear flare
 
         // 2. Accent / racing stripe / rear wing blade
         val accent = MeshBuilder()
-        accent.addBox(0f, 0.905f, 1.12f, 0.42f, 0.04f, 1.62f, 1f, 1f, 1f)  // hood center stripe
-        accent.addBox(0f, 1.295f, -0.18f, 0.42f, 0.04f, 1.68f, 1f, 1f, 1f) // roof stripe
-        accent.addBox(0f, 0.93f, -1.35f, 0.42f, 0.04f, 1.22f, 1f, 1f, 1f)  // trunk stripe
-        accent.addBox(0f, 1.24f, -1.94f, 1.98f, 0.09f, 0.44f, 1f, 1f, 1f)  // rear GT wing blade
-        accent.addBox(0.97f, 1.25f, -1.94f, 0.06f, 0.28f, 0.48f, 0.9f, 0.9f, 0.9f) // wing endplate L
-        accent.addBox(-0.97f, 1.25f, -1.94f, 0.06f, 0.28f, 0.48f, 0.9f, 0.9f, 0.9f) // wing endplate R
-        accent.addBox(0f, 0.30f, 2.13f, 1.98f, 0.08f, 0.32f, 0.9f, 0.9f, 0.9f)     // front splitter accent
+        accent.addBox(0f, 0.84f, 1.06f, 0.36f, 0.04f, 1.54f, 1f, 1f, 1f)         // hood center stripe
+        accent.addBox(0f, 1.23f, -0.17f, 0.36f, 0.04f, 1.58f, 1f, 1f, 1f)        // roof stripe
+        accent.addBox(0f, 0.87f, -1.28f, 0.36f, 0.04f, 1.16f, 1f, 1f, 1f)        // trunk stripe
+        accent.addBox(0f, 1.18f, -1.86f, 1.76f, 0.08f, 0.40f, 1f, 1f, 1f)        // rear GT wing blade
+        accent.addBox(0.86f, 1.19f, -1.86f, 0.05f, 0.25f, 0.44f, 0.9f, 0.9f, 0.9f) // wing endplate L
+        accent.addBox(-0.86f, 1.19f, -1.86f, 0.05f, 0.25f, 0.44f, 0.9f, 0.9f, 0.9f)// wing endplate R
+        accent.addBox(0f, 0.27f, 1.98f, 1.76f, 0.07f, 0.24f, 0.9f, 0.9f, 0.9f)   // front splitter (max Z = +2.10)
 
         // 3. Dark trim, windshield, side windows, wing struts, headlights
         val trim = MeshBuilder()
-        trim.addBox(0f, 0.30f, 0f, 1.88f, 0.14f, 4.10f, 0.11f, 0.13f, 0.16f)       // undertray
-        trim.addBox(0f, 1.05f, 0.69f, 1.38f, 0.30f, 0.08f, 0.14f, 0.22f, 0.30f)    // front windshield
-        trim.addBox(0f, 1.05f, -1.04f, 1.34f, 0.28f, 0.08f, 0.14f, 0.22f, 0.30f)   // rear window
-        trim.addBox(0.75f, 1.06f, -0.18f, 0.06f, 0.28f, 1.38f, 0.13f, 0.19f, 0.26f) // side glass L
-        trim.addBox(-0.75f, 1.06f, -0.18f, 0.06f, 0.28f, 1.38f, 0.13f, 0.19f, 0.26f) // side glass R
-        trim.addBox(0.56f, 1.06f, -1.86f, 0.08f, 0.38f, 0.16f, 0.14f, 0.16f, 0.19f)  // wing strut L
-        trim.addBox(-0.56f, 1.06f, -1.86f, 0.08f, 0.38f, 0.16f, 0.14f, 0.16f, 0.19f) // wing strut R
-        trim.addBox(0.62f, 0.64f, 2.09f, 0.44f, 0.14f, 0.06f, 0.98f, 0.96f, 0.84f)   // headlight L
-        trim.addBox(-0.62f, 0.64f, 2.09f, 0.44f, 0.14f, 0.06f, 0.98f, 0.96f, 0.84f)  // headlight R
-        trim.addBox(0.45f, 0.32f, -2.10f, 0.16f, 0.14f, 0.12f, 0.48f, 0.52f, 0.56f)  // exhaust L
-        trim.addBox(-0.45f, 0.32f, -2.10f, 0.16f, 0.14f, 0.12f, 0.48f, 0.52f, 0.56f) // exhaust R
+        trim.addBox(0f, 0.27f, 0f, 1.64f, 0.13f, 3.90f, 0.11f, 0.13f, 0.16f)       // undertray
+        trim.addBox(0f, 0.99f, 0.65f, 1.24f, 0.28f, 0.07f, 0.14f, 0.22f, 0.30f)    // front windshield
+        trim.addBox(0f, 0.99f, -0.99f, 1.20f, 0.26f, 0.07f, 0.14f, 0.22f, 0.30f)   // rear window
+        trim.addBox(0.67f, 1.00f, -0.17f, 0.05f, 0.26f, 1.30f, 0.13f, 0.19f, 0.26f) // side glass L
+        trim.addBox(-0.67f, 1.00f, -0.17f, 0.05f, 0.26f, 1.30f, 0.13f, 0.19f, 0.26f)// side glass R
+        trim.addBox(0.50f, 1.00f, -1.78f, 0.07f, 0.36f, 0.14f, 0.14f, 0.16f, 0.19f) // wing strut L
+        trim.addBox(-0.50f, 1.00f, -1.78f, 0.07f, 0.36f, 0.14f, 0.14f, 0.16f, 0.19f)// wing strut R
+        trim.addBox(0.55f, 0.59f, 1.99f, 0.38f, 0.12f, 0.06f, 0.98f, 0.96f, 0.84f)  // headlight L
+        trim.addBox(-0.55f, 0.59f, 1.99f, 0.38f, 0.12f, 0.06f, 0.98f, 0.96f, 0.84f) // headlight R
+        trim.addBox(0.40f, 0.29f, -2.02f, 0.14f, 0.12f, 0.12f, 0.48f, 0.52f, 0.56f) // exhaust L (min Z = -2.08)
+        trim.addBox(-0.40f, 0.29f, -2.02f, 0.14f, 0.12f, 0.12f, 0.48f, 0.52f, 0.56f)// exhaust R
 
-        // 4. Brake lights bar
+        // 4. Brake lights bar (flush at rear z = -2.075 so both procedural and 4.20m GLB cars align cleanly)
         val brakes = MeshBuilder()
-        brakes.addBox(0.62f, 0.68f, -2.10f, 0.52f, 0.13f, 0.05f, 0.72f, 0.08f, 0.08f)
-        brakes.addBox(-0.62f, 0.68f, -2.10f, 0.52f, 0.13f, 0.05f, 0.72f, 0.08f, 0.08f)
+        brakes.addBox(0.55f, 0.62f, -2.075f, 0.46f, 0.12f, 0.05f, 0.72f, 0.08f, 0.08f)
+        brakes.addBox(-0.55f, 0.62f, -2.075f, 0.46f, 0.12f, 0.05f, 0.72f, 0.08f, 0.08f)
 
-        // 5. Wheel mesh (shared across 4 corners)
+        // 5. Wheel mesh (shared across 4 corners, matched to GLB average R=0.33m, W=0.22m)
         val wheel = MeshBuilder()
         wheel.addWheelCylinder(
-            radius = 0.38f,
-            width = 0.30f,
+            radius = 0.33f,
+            width = 0.22f,
             segments = 12,
             tireR = 0.12f, tireG = 0.13f, tireB = 0.15f,
             rimR = 0.76f, rimG = 0.80f, rimB = 0.84f

@@ -40,6 +40,7 @@ import com.example.game.net.LanPacket
 import com.example.game.net.LanSessionManager
 import com.example.game.physics.CarAiController
 import com.example.game.physics.CarPhysicsState
+import com.example.game.physics.CarSkinHull
 import com.example.game.physics.VehiclePhysics
 import com.example.game.physics.VehicleTuning
 import com.example.game.render.RendererTelemetrySample
@@ -176,6 +177,7 @@ class GameEngine(context: Context) {
                         local.accentColorArgb = p.accentColorArgb
                         local.skinId = spec.id
                         local.tintArgb = p.tintFor(spec.id)
+                        local.skinHull = skinHullFor(spec.id)
                         local.tuning = VehicleTuning.fromCarSpecAndUpgrades(spec, p.upgradesFor(spec.id))
                     }
                 }
@@ -232,7 +234,8 @@ class GameEngine(context: Context) {
                 isRemote = false,
                 tuning = VehicleTuning.fromCarSpecAndUpgrades(activeSpec, p.upgradesFor(activeSpec.id)),
                 skinId = activeSpec.id,
-                tintArgb = p.tintFor(activeSpec.id)
+                tintArgb = p.tintFor(activeSpec.id),
+                skinHull = skinHullFor(activeSpec.id)
             )
             playerCar.resetOnGrid(activeTrack, 0)
             activeCars.add(playerCar)
@@ -250,7 +253,8 @@ class GameEngine(context: Context) {
                     isAi = true,
                     isRemote = false,
                     tuning = VehicleTuning.forAiAtTp(aiSpec, aiTp, 0.94f),
-                    skinId = aiSpec.id
+                    skinId = aiSpec.id,
+                    skinHull = skinHullFor(aiSpec.id)
                 )
                 ai.resetOnGrid(activeTrack, i + 1)
                 activeCars.add(ai)
@@ -320,7 +324,8 @@ class GameEngine(context: Context) {
                 isRemote = false,
                 tuning = VehicleTuning.fromCarSpecAndUpgrades(activeSpec, p.upgradesFor(activeSpec.id)),
                 skinId = activeSpec.id,
-                tintArgb = p.tintFor(activeSpec.id)
+                tintArgb = p.tintFor(activeSpec.id),
+                skinHull = skinHullFor(activeSpec.id)
             )
             playerCar.resetOnGrid(activeTrack, 0)
             activeCars.add(playerCar)
@@ -349,7 +354,8 @@ class GameEngine(context: Context) {
                         isAi = true,
                         isRemote = false,
                         tuning = VehicleTuning.forAiAtTp(aiSpec, aiTp, skill),
-                        skinId = aiSpec.id
+                        skinId = aiSpec.id,
+                        skinHull = skinHullFor(aiSpec.id)
                     )
                     ai.resetOnGrid(activeTrack, i + 1)
                     activeCars.add(ai)
@@ -415,7 +421,8 @@ class GameEngine(context: Context) {
                     isRemote = isRemote,
                     tuning = tuning,
                     skinId = if (isLocal) activeSpec.id else CarCatalog.STARTER_CAR_ID,
-                    tintArgb = if (isLocal) p.tintFor(activeSpec.id) else null
+                    tintArgb = if (isLocal) p.tintFor(activeSpec.id) else null,
+                    skinHull = skinHullFor(if (isLocal) activeSpec.id else CarCatalog.STARTER_CAR_ID)
                 )
                 car.resetOnGrid(activeTrack, slotMap[lp.playerId] ?: idx)
                 activeCars.add(car)
@@ -651,7 +658,11 @@ class GameEngine(context: Context) {
         if (_assetSyncState.value is AssetSyncState.Busy) return
         _assetSyncState.value = AssetSyncState.Busy("Checking manifest...")
         scope.launch(Dispatchers.IO) {
-            val result = assetPackManager.syncFromManifests(primaryUrl, mirrorUrl) { msg ->
+            val result = assetPackManager.syncFromManifests(
+                primaryUrl = primaryUrl,
+                mirrorUrl = mirrorUrl,
+                builtInFallbackUrl = com.example.BuildConfig.DEFAULT_FALLBACK_MANIFEST_URL
+            ) { msg ->
                 _assetSyncState.value = AssetSyncState.Busy(msg)
             }
             result.fold(
@@ -731,10 +742,20 @@ class GameEngine(context: Context) {
         _installedPacks.value = list
         loadedAssetSnapshot = assetPackManager.loadActiveAssets(enabledIds)
         _loadedPackCarIds.value = loadedAssetSnapshot.loadedCarIds
+        synchronized(simLock) {
+            for (car in activeCars) {
+                car.skinHull = skinHullFor(car.skinId)
+            }
+        }
         val cues = assetPackManager.findAudioCueFiles(enabledIds)
         soundManager.reloadFromCueFiles(cues)
         soundManager.applyAudioSettings(_profile.value.audioSettings)
         publishRenderSnapshot()
+    }
+
+    private fun skinHullFor(carId: String): CarSkinHull {
+        if (carId == CarCatalog.STARTER_CAR_ID) return CarSkinHull.STARTER_SKIN_HULL
+        return loadedAssetSnapshot.skinHullsById[carId] ?: CarSkinHull.STARTER_SKIN_HULL
     }
 
     fun unlockDevMode(code: String): Boolean {
@@ -904,7 +925,7 @@ class GameEngine(context: Context) {
             }
 
             val localPrevSpeed = localCar?.speedMps() ?: 0f
-            VehiclePhysics.resolveCarCollisions(activeCars)
+            VehiclePhysics.resolveCarCollisions(activeCars, activeTrack)
             if (localCar != null) {
                 val speedDrop = localPrevSpeed - localCar.speedMps()
                 if (speedDrop > 3.5f) {

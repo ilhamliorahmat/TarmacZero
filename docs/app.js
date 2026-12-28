@@ -34,14 +34,38 @@
   if (configuredVersion && configuredVersion.indexOf("__APP_VERSION__") !== -1) {
     var verEl = document.querySelector('[data-role="version-label"]');
     if (verEl) {
-      verEl.textContent = "0.1.1.0 (Beta)";
+      verEl.textContent = "0.2.0.1 (Beta)";
     }
+  }
+
+  function applyDownloadFallback() {
+    if (!directUrl) {
+      return;
+    }
+    document.querySelectorAll('[data-role="direct-download"]').forEach(function (el) {
+      el.setAttribute("href", directUrl);
+      el.removeAttribute("download");
+    });
   }
 
   if (directUrl) {
     document.querySelectorAll('[data-role="direct-download"]').forEach(function (el) {
-      el.setAttribute("href", directUrl);
+      el.setAttribute("data-fallback-href", directUrl);
     });
+    if (window.fetch && (window.location.protocol === "http:" || window.location.protocol === "https:")) {
+      fetch("./tarmaczero.apk", { method: "HEAD" })
+        .then(function (res) {
+          var ct = (res.headers.get("content-type") || "").toLowerCase();
+          if (!res.ok || ct.indexOf("text/html") !== -1) {
+            applyDownloadFallback();
+          }
+        })
+        .catch(function () {
+          applyDownloadFallback();
+        });
+    } else {
+      applyDownloadFallback();
+    }
   }
   if (releaseUrl) {
     document.querySelectorAll('[data-role="release-page"]').forEach(function (el) {

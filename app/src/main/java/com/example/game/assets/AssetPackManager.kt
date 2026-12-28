@@ -14,6 +14,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 import com.example.game.model.CarWheelAnchor
+import com.example.game.physics.CarSkinHull
 
 /**
  * Manages optional external asset packs stored under filesDir/asset_packs/<packId>/.
@@ -115,21 +116,21 @@ class AssetPackManager(private val context: Context) {
     fun syncFromManifests(
         primaryUrl: String,
         mirrorUrl: String,
+        builtInFallbackUrl: String = "",
         onStatus: (String) -> Unit
     ): Result<String> {
-        val candidates = listOf(primaryUrl.trim(), mirrorUrl.trim()).filter { it.isNotEmpty() }
+        val candidates = buildManifestCandidates(primaryUrl, mirrorUrl, builtInFallbackUrl)
         if (candidates.isEmpty()) {
             return Result.failure(IllegalArgumentException("Enter a manifest HTTPS URL first"))
         }
-        for (url in candidates) {
+        for ((_, url) in candidates) {
             if (!AssetSecurity.isSafeHttpsUrl(url)) {
                 return Result.failure(IllegalArgumentException("Only valid https:// URLs are allowed"))
             }
         }
 
         val errors = mutableListOf<String>()
-        for ((idx, manifestUrl) in candidates.withIndex()) {
-            val hostLabel = if (idx == 0) "primary" else "mirror"
+        for ((hostLabel, manifestUrl) in candidates) {
             try {
                 onStatus("Checking $hostLabel manifest...")
                 val manifestBytes = downloadBytesHttps(
@@ -182,6 +183,7 @@ class AssetPackManager(private val context: Context) {
         val carMeshesById = LinkedHashMap<String, CpuMeshData>()
         val wheelMeshesById = LinkedHashMap<String, CpuMeshData>()
         val wheelAnchorsById = LinkedHashMap<String, List<CarWheelAnchor>>()
+        val skinHullsById = LinkedHashMap<String, CarSkinHull>()
         val packs = synchronized(ioLock) {
             readIndex().filter { enabledPackIds.isEmpty() || enabledPackIds.contains(it.packId) }
         }
@@ -192,7 +194,7 @@ class AssetPackManager(private val context: Context) {
 
         for (dir in activeDirs) {
             val files = collectFilesRecursive(dir)
-            loadMultiCarsFromPack(dir, carMeshesById, wheelMeshesById, wheelAnchorsById)
+            loadMultiCarsFromPack(dir, carMeshesById, wheelMeshesById, wheelAnchorsById, skinHullsById)
             for (slot in MODEL_SLOTS) {
                 if (meshes.containsKey(slot)) continue
                 val meshFile = findSlotFile(files, slot.key, MODEL_EXTENSIONS) ?: continue
@@ -229,7 +231,8 @@ class AssetPackManager(private val context: Context) {
             textures = textures,
             carMeshesById = carMeshesById,
             wheelMeshesById = wheelMeshesById,
-            wheelAnchorsById = wheelAnchorsById
+            wheelAnchorsById = wheelAnchorsById,
+            skinHullsById = skinHullsById
         )
     }
 
@@ -237,7 +240,8 @@ class AssetPackManager(private val context: Context) {
         packDir: File,
         carMeshesById: MutableMap<String, CpuMeshData>,
         wheelMeshesById: MutableMap<String, CpuMeshData>,
-        wheelAnchorsById: MutableMap<String, List<CarWheelAnchor>>
+        wheelAnchorsById: MutableMap<String, List<CarWheelAnchor>>,
+        skinHullsById: MutableMap<String, CarSkinHull>
     ) {
         val metaFile = File(packDir, "pack.json")
         if (!metaFile.isFile || metaFile.length() > 128 * 1024L) return
@@ -283,6 +287,34 @@ class AssetPackManager(private val context: Context) {
                     if (parsedAnchors.size == 4) {
                         wheelAnchorsById[carId] = parsedAnchors
                     }
+                }
+                val parsedBody = carMeshesById[carId]
+                if (parsedBody != null && !skinHullsById.containsKey(carId)) {
+                    val parsedWheel = wheelMeshesById[carId]
+                    var wheelHalfW = 0.11f
+                    var wheelRad = 0.33f
+                    if (parsedWheel != null && parsedWheel.vertexCount >= 3) {
+                        var maxAbsX = 0f
+                        var maxAbsY = 0f
+                        val wv = parsedWheel.vertices
+                        var idx = 0
+                        while (idx < parsedWheel.vertexCount) {
+                            val base = idx * CpuMeshData.FLOATS_PER_VERTEX
+                            val ax = kotlin.math.abs(wv[base])
+                            val ay = kotlin.math.abs(wv[base + 1])
+                            if (ax > maxAbsX) maxAbsX = ax
+                            if (ay > maxAbsY) maxAbsY = ay
+                            idx++
+                        }
+                        if (maxAbsX in 0.05f..0.45f) wheelHalfW = maxAbsX
+                        if (maxAbsY in 0.15f..0.80f) wheelRad = maxAbsY
+                    }
+                    skinHullsById[carId] = CarSkinHull.fromCpuMesh(
+                        vertices = parsedBody.vertices,
+                        wheelAnchors = wheelAnchorsById[carId],
+                        wheelHalfWidth = wheelHalfW,
+                        wheelRadius = wheelRad
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -708,5 +740,28 @@ class AssetPackManager(private val context: Context) {
         private val MODEL_EXTENSIONS = setOf("glb", "obj")
         private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
         private val AUDIO_EXTENSIONS = setOf("ogg", "wav", "mp3")
+
+        /**
+         * Builds ordered, deduplicated (label, url) manifest candidates:
+         * primary -> mirror -> built-in GitHub Releases fallback.
+         */
+        fun buildManifestCandidates(
+            primaryUrl: String,
+            mirrorUrl: String,
+            builtInFallbackUrl: String
+        ): List<Pair<String, String>> {
+            val out = ArrayList<Pair<String, String>>(3)
+            val seen = HashSet<String>()
+            fun add(label: String, raw: String) {
+                val url = raw.trim()
+                if (url.isNotEmpty() && seen.add(url)) {
+                    out.add(label to url)
+                }
+            }
+            add("primary", primaryUrl)
+            add("mirror", mirrorUrl)
+            add("fallback", builtInFallbackUrl)
+            return out
+        }
     }
 }

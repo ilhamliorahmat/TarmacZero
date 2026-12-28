@@ -603,4 +603,145 @@ class TarmacZeroCoreTest {
             }
         }
     }
+
+    @Test
+    fun assetManifestCandidates_appendsFallbackAndDeduplicates() {
+        val list1 = com.example.game.assets.AssetPackManager.buildManifestCandidates(
+            primaryUrl = "https://primary.example/manifest.json",
+            mirrorUrl = "https://mirror.example/manifest.json",
+            builtInFallbackUrl = "https://github.com/org/repo/releases/download/assets-latest/manifest.json"
+        )
+        assertEquals(listOf("primary", "mirror", "fallback"), list1.map { it.first })
+
+        // Blank custom inputs go straight to built-in GitHub Releases fallback
+        val list2 = com.example.game.assets.AssetPackManager.buildManifestCandidates(
+            primaryUrl = "  ",
+            mirrorUrl = "",
+            builtInFallbackUrl = "https://github.com/org/repo/releases/download/assets-latest/manifest.json"
+        )
+        assertEquals(listOf("fallback"), list2.map { it.first })
+
+        // Duplicate URLs are skipped cleanly
+        val same = "https://github.com/org/repo/releases/download/assets-latest/manifest.json"
+        val list3 = com.example.game.assets.AssetPackManager.buildManifestCandidates(same, "", same)
+        assertEquals(1, list3.size)
+        assertEquals("primary", list3[0].first)
+    }
+
+    @Test
+    fun carSkinHull_extractsOuterAsymmetricSkinBoundsFromCpuMesh() {
+        // Build vertices for an asymmetric car skin (front nose +2.25m, rear -1.95m, fender +1.05m/-0.98m)
+        val rawPts = listOf(
+            -0.98f to -1.95f,
+            0.98f to -1.95f,
+            1.05f to 0.2f,
+            -0.98f to 0.2f,
+            0.60f to 2.25f,
+            -0.60f to 2.25f,
+            0.0f to 0.0f
+        )
+        val verts = FloatArray(rawPts.size * com.example.game.assets.CpuMeshData.FLOATS_PER_VERTEX)
+        rawPts.forEachIndexed { idx, (x, z) ->
+            val base = idx * com.example.game.assets.CpuMeshData.FLOATS_PER_VERTEX
+            verts[base] = x
+            verts[base + 1] = 0.5f
+            verts[base + 2] = z
+        }
+        val hull = com.example.game.physics.CarSkinHull.fromCpuMesh(verts)
+        assertTrue(hull.count in 5..com.example.game.physics.CarSkinHull.MAX_HULL_VERTICES)
+        assertEquals(2.25f, hull.maxZ, 0.01f)
+        assertEquals(-1.95f, hull.minZ, 0.01f)
+        assertEquals(1.05f, hull.maxX, 0.01f)
+        assertEquals(-0.98f, hull.minX, 0.01f)
+
+        // Verify resized starter hull matches 4.20m-class street dimensions
+        val starter = com.example.game.physics.CarSkinHull.STARTER_SKIN_HULL
+        assertEquals(1.84f, starter.maxX - starter.minX, 0.01f)
+        assertEquals(4.18f, starter.maxZ - starter.minZ, 0.01f)
+    }
+
+    @Test
+    fun guardrailCollision_allowsCurbRidingAndStopsSkinFlushAtVisibleRail() {
+        val track = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
+        val s0 = track.sampleAt(0)
+        val car = com.example.game.physics.CarPhysicsState(
+            id = 0, name = "Starter", bodyColorArgb = 0, accentColorArgb = 0,
+            isLocalPlayer = true, isAi = false, isRemote = false,
+            tuning = VehicleTuning.fromUpgrades(com.example.game.model.UpgradeLevels())
+        )
+        car.resetOnGrid(track, 0)
+        // Push car far past the visible right guardrail
+        val overOffset = track.roadHalfWidth + 3.0f
+        car.x = s0.position.x + s0.right.x * overOffset
+        car.z = s0.position.z + s0.right.z * overOffset
+        car.vx = s0.right.x * 15f
+        car.vz = s0.right.z * 15f
+
+        com.example.game.physics.VehiclePhysics.clampToGuardrail(car, track, applyBounce = true, dt = 1f / 120f)
+        val proj = track.projectPoint(car.x, car.z, car.sampleIndex)
+        val ext = car.skinHull.lateralExtents(car.headingYaw, proj.sample.right.x, proj.sample.right.z)
+        val outerEdge = proj.lateralOffset + ext[1]
+        val expectedRail = track.roadHalfWidth + com.example.game.physics.CarSkinHull.GUARDRAIL_INNER_OFFSET
+        assertEquals("Outer skin edge must rest flush at visible guardrail", expectedRail, outerEdge, 0.05f)
+        assertTrue("Car center should be allowed to ride past tarmac edge onto curb", proj.lateralOffset > track.roadHalfWidth - 0.1f)
+    }
+
+    @Test
+    fun satCarCollisions_noDoorForcefieldAndPreventsNoseClippingAndWallEscape() {
+        val track = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
+        val s0 = track.sampleAt(0)
+        val tune = VehicleTuning.fromUpgrades(com.example.game.model.UpgradeLevels())
+        fun makeCar(id: Int): com.example.game.physics.CarPhysicsState {
+            val c = com.example.game.physics.CarPhysicsState(
+                id = id, name = "C$id", bodyColorArgb = 0, accentColorArgb = 0,
+                isLocalPlayer = id == 0, isAi = id != 0, isRemote = false,
+                tuning = tune
+            )
+            c.resetOnGrid(track, 0)
+            return c
+        }
+
+        // 1. Side-by-side cars 2.05m apart (old 2.6m circle falsely pushed them apart!) must NOT collide
+        val a = makeCar(0)
+        val b = makeCar(1)
+        a.x = s0.position.x - s0.right.x * 1.025f
+        a.z = s0.position.z - s0.right.z * 1.025f
+        b.x = s0.position.x + s0.right.x * 1.025f
+        b.z = s0.position.z + s0.right.z * 1.025f
+        val axBefore = a.x
+        val bxBefore = b.x
+        com.example.game.physics.VehiclePhysics.resolveCarCollisions(listOf(a, b), track)
+        assertEquals(axBefore, a.x, 0.0001f)
+        assertEquals(bxBefore, b.x, 0.0001f)
+
+        // 2. Nose-to-tail cars 3.60m apart (old 2.6m circle let bumpers clip 1.6m!) MUST separate
+        val c = makeCar(0)
+        val d = makeCar(1)
+        c.x = s0.position.x
+        c.z = s0.position.z
+        d.x = s0.position.x + s0.forward.x * 3.60f
+        d.z = s0.position.z + s0.forward.z * 3.60f
+        com.example.game.physics.VehiclePhysics.resolveCarCollisions(listOf(c, d), track)
+        val sepDist = kotlin.math.hypot(d.x - c.x, d.z - c.z)
+        assertTrue("Expected nose-to-tail separation >= 4.10m, got $sepDist", sepDist >= 4.10f)
+
+        // 3. Pinched against guardrail: bump must never shove outer car past visible rail
+        val e = makeCar(0)
+        val f = makeCar(1)
+        val railEdge = track.roadHalfWidth + com.example.game.physics.CarSkinHull.GUARDRAIL_INNER_OFFSET
+        f.x = s0.position.x + s0.right.x * (railEdge - 0.92f)
+        f.z = s0.position.z + s0.right.z * (railEdge - 0.92f)
+        e.x = f.x - s0.right.x * 1.2f
+        e.z = f.z - s0.right.z * 1.2f
+        com.example.game.physics.VehiclePhysics.resolveCarCollisions(listOf(e, f), track)
+        val fProj = track.projectPoint(f.x, f.z, f.sampleIndex)
+        val fExt = f.skinHull.lateralExtents(f.headingYaw, fProj.sample.right.x, fProj.sample.right.z)
+        assertTrue("Outer car skin must stay inside guardrail after bump", fProj.lateralOffset + fExt[1] <= railEdge + 0.05f)
+    }
+
+    @Test
+    fun appVersionConfig_is0201BetaBuild8() {
+        assertEquals("0.2.0.1 (Beta)", com.example.BuildConfig.VERSION_NAME)
+        assertEquals(8, com.example.BuildConfig.VERSION_CODE)
+    }
 }

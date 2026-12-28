@@ -1,6 +1,7 @@
 package com.example.game.assets
 
 import com.example.game.model.CarWheelAnchor
+import com.example.game.physics.CarSkinHull
 
 enum class AssetSlot(val key: String) {
     CAR_SKIN("car_skin"),
@@ -102,11 +103,12 @@ class LoadedAssetSnapshot(
     val textures: Map<AssetSlot, ByteArray>,
     val carMeshesById: Map<String, CpuMeshData> = emptyMap(),
     val wheelMeshesById: Map<String, CpuMeshData> = emptyMap(),
-    val wheelAnchorsById: Map<String, List<CarWheelAnchor>> = emptyMap()
+    val wheelAnchorsById: Map<String, List<CarWheelAnchor>> = emptyMap(),
+    val skinHullsById: Map<String, CarSkinHull> = emptyMap()
 ) {
     val loadedCarIds: Set<String> get() = carMeshesById.keys
 
     companion object {
-        val EMPTY = LoadedAssetSnapshot(0, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+        val EMPTY = LoadedAssetSnapshot(0, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
     }
 }

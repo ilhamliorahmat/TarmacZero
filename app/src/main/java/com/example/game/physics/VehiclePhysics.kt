@@ -89,7 +89,8 @@ class CarPhysicsState(
     val isRemote: Boolean,
     var tuning: VehicleTuning,
     var skinId: String = CarCatalog.STARTER_CAR_ID,
-    var tintArgb: Int? = null
+    var tintArgb: Int? = null,
+    var skinHull: CarSkinHull = CarSkinHull.STARTER_SKIN_HULL
 ) {
     var x: Float = 0f
     var y: Float = 0f
@@ -193,9 +194,15 @@ object VehiclePhysics {
 
     private const val DRAG_COEFF = 0.0042f
     private const val ROLLING_RESIST = 3.2f
-    private const val WALL_BOUNCE = 0.28f
-    private const val WALL_FRICTION = 0.86f
-    private const val MAX_CAR_RADIUS = 1.45f
+    private const val WALL_BOUNCE = 0.22f
+    private const val WALL_SCRAPE_DRAG_PER_SEC = 2.4f
+    private const val CAR_BUMP_RESTITUTION = 0.28f
+
+    // Reusable SAT scratch buffers (physics runs under simLock; zero GC allocation)
+    private val hullAx = FloatArray(CarSkinHull.MAX_HULL_VERTICES + 4)
+    private val hullAz = FloatArray(CarSkinHull.MAX_HULL_VERTICES + 4)
+    private val hullBx = FloatArray(CarSkinHull.MAX_HULL_VERTICES + 4)
+    private val hullBz = FloatArray(CarSkinHull.MAX_HULL_VERTICES + 4)
 
     fun step(
         car: CarPhysicsState,
@@ -326,26 +333,11 @@ object VehiclePhysics {
         car.x += car.vx * dt
         car.z += car.vz * dt
 
-        // Track projection, elevation, and boundary collision
+        // Track projection, elevation, and 3D-skin-accurate guardrail collision (allows curb riding)
         val proj = track.projectPoint(car.x, car.z, car.sampleIndex)
         car.sampleIndex = proj.sampleIndex
         val s = proj.sample
-        val limit = track.roadHalfWidth - MAX_CAR_RADIUS
-
-        if (abs(proj.lateralOffset) > limit) {
-            val side = if (proj.lateralOffset > 0f) 1f else -1f
-            val pushBack = abs(proj.lateralOffset) - limit
-            car.x -= s.right.x * side * pushBack
-            car.z -= s.right.z * side * pushBack
-
-            val vn = car.vx * s.right.x + car.vz * s.right.z
-            if (vn * side > 0f) {
-                car.vx -= (1f + WALL_BOUNCE) * vn * s.right.x
-                car.vz -= (1f + WALL_BOUNCE) * vn * s.right.z
-                car.vx *= WALL_FRICTION
-                car.vz *= WALL_FRICTION
-            }
-        }
+        clampToGuardrail(car, track, applyBounce = true, dt = dt, cachedProj = proj)
 
         // Smooth elevation & slope pitch (interpolated between spline samples)
         val targetY = TrackGenerator.groundHeightInterpolated(track, car.x, car.z, car.sampleIndex)
@@ -361,7 +353,7 @@ object VehiclePhysics {
         val targetWheelSteer = -steerInput * 0.48f
         car.wheelSteer += (targetWheelSteer - car.wheelSteer) * min(1f, 14f * dt)
         val twoPi = (Math.PI * 2.0).toFloat()
-        car.wheelSpin = (car.wheelSpin + (forwardVel / 0.36f) * dt) % twoPi
+        car.wheelSpin = (car.wheelSpin + (forwardVel / 0.33f) * dt) % twoPi
 
         car.signedSpeed = forwardVel
         car.braking = isBraking
@@ -446,11 +438,58 @@ object VehiclePhysics {
     }
 
     /**
-     * Gentle car-to-car bump resolution so cars don't ghost completely through each other.
+     * Clamps a car's actual rotated 3D outer-skin hull flush inside the visible guardrail
+     * (`roadHalfWidth + 1.03m`, allowing realistic curb riding).
      */
-    fun resolveCarCollisions(cars: List<CarPhysicsState>) {
-        val minDist = 2.6f
-        val minDistSq = minDist * minDist
+    fun clampToGuardrail(
+        car: CarPhysicsState,
+        track: TrackDefinition,
+        applyBounce: Boolean = true,
+        dt: Float = 1f / 120f,
+        cachedProj: com.example.game.track.TrackProjection? = null
+    ) {
+        val proj = cachedProj ?: track.projectPoint(car.x, car.z, car.sampleIndex)
+        car.sampleIndex = proj.sampleIndex
+        val s = proj.sample
+        val railLimit = track.roadHalfWidth + CarSkinHull.GUARDRAIL_INNER_OFFSET
+        val ext = car.skinHull.lateralExtents(car.headingYaw, s.right.x, s.right.z)
+        val minLat = proj.lateralOffset + ext[0]
+        val maxLat = proj.lateralOffset + ext[1]
+
+        var pushSide = 0f
+        var pushBack = 0f
+        if (maxLat > railLimit) {
+            pushSide = 1f
+            pushBack = maxLat - railLimit
+        } else if (minLat < -railLimit) {
+            pushSide = -1f
+            pushBack = -railLimit - minLat
+        }
+
+        if (pushBack > 0f) {
+            car.x -= s.right.x * pushSide * pushBack
+            car.z -= s.right.z * pushSide * pushBack
+
+            if (applyBounce) {
+                val vn = car.vx * s.right.x + car.vz * s.right.z
+                if (vn * pushSide > 0f) {
+                    // Reflect outward normal velocity only; apply gentle dt-scaled scrape drag along rail tangent.
+                    car.vx -= (1f + WALL_BOUNCE) * vn * s.right.x
+                    car.vz -= (1f + WALL_BOUNCE) * vn * s.right.z
+                    val scrapeDamp = (1f - min(0.18f, WALL_SCRAPE_DRAG_PER_SEC * dt))
+                    car.vx *= scrapeDamp
+                    car.vz *= scrapeDamp
+                }
+            }
+        }
+    }
+
+    /**
+     * Exact 2D SAT car-to-car bump resolution using each car's outer 3D-skin convex hull,
+     * followed by guardrail re-clamping when [track] is provided so bumps cannot shove cars outside the rail.
+     */
+    fun resolveCarCollisions(cars: List<CarPhysicsState>, track: TrackDefinition? = null) {
+        var anyCollided = false
         for (i in 0 until cars.size) {
             for (j in i + 1 until cars.size) {
                 val a = cars[i]
@@ -458,24 +497,61 @@ object VehiclePhysics {
                 if (!a.remoteConnected || !b.remoteConnected) continue
                 val dx = b.x - a.x
                 val dz = b.z - a.z
-                val dSq = dx * dx + dz * dz
-                if (dSq in 0.0001f..minDistSq) {
-                    val d = sqrt(dSq)
-                    val nx = dx / d
-                    val nz = dz / d
-                    val overlap = (minDist - d) * 0.5f
-                    if (!a.isRemote) {
-                        a.x -= nx * overlap
-                        a.z -= nz * overlap
-                        a.vx -= nx * 1.4f
-                        a.vz -= nz * 1.4f
+                val maxR = a.skinHull.maxRadius + b.skinHull.maxRadius
+                if (dx * dx + dz * dz > maxR * maxR) continue
+
+                a.skinHull.writeWorldVertices(a.x, a.z, a.headingYaw, hullAx, hullAz)
+                b.skinHull.writeWorldVertices(b.x, b.z, b.headingYaw, hullBx, hullBz)
+                val sat = CarSkinHull.testSat(
+                    hullAx, hullAz, a.skinHull.count,
+                    hullBx, hullBz, b.skinHull.count,
+                    a.x, a.z, b.x, b.z
+                )
+                if (!sat.colliding) continue
+                anyCollided = true
+
+                val nx = sat.normalX
+                val nz = sat.normalZ
+                val aMovable = !a.isRemote
+                val bMovable = !b.isRemote
+                if (aMovable && bMovable) {
+                    val half = sat.depth * 0.5f
+                    a.x -= nx * half
+                    a.z -= nz * half
+                    b.x += nx * half
+                    b.z += nz * half
+                } else if (aMovable) {
+                    a.x -= nx * sat.depth
+                    a.z -= nz * sat.depth
+                } else if (bMovable) {
+                    b.x += nx * sat.depth
+                    b.z += nz * sat.depth
+                }
+
+                // Velocity-based normal impulse (keeps rubs smooth and head-on shunts physically grounded)
+                val relVx = b.vx - a.vx
+                val relVz = b.vz - a.vz
+                val closingSpeed = relVx * nx + relVz * nz
+                if (closingSpeed < 0f) {
+                    val invMassSum = (if (aMovable) 1f else 0f) + (if (bMovable) 1f else 0f)
+                    if (invMassSum > 0f) {
+                        val jImpulse = -(1f + CAR_BUMP_RESTITUTION) * closingSpeed / invMassSum
+                        if (aMovable) {
+                            a.vx -= nx * jImpulse
+                            a.vz -= nz * jImpulse
+                        }
+                        if (bMovable) {
+                            b.vx += nx * jImpulse
+                            b.vz += nz * jImpulse
+                        }
                     }
-                    if (!b.isRemote) {
-                        b.x += nx * overlap
-                        b.z += nz * overlap
-                        b.vx += nx * 1.4f
-                        b.vz += nz * 1.4f
-                    }
+                }
+            }
+        }
+        if (anyCollided && track != null) {
+            for (car in cars) {
+                if (!car.isRemote && car.remoteConnected) {
+                    clampToGuardrail(car, track, applyBounce = false)
                 }
             }
         }

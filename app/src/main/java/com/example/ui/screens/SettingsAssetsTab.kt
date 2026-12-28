@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.game.assets.AssetSettings
 import com.example.game.assets.AssetSyncState
@@ -70,7 +71,8 @@ internal fun SettingsAssetsTab(
         mutableStateOf(assetSettings.mirrorManifestUrl)
     }
     val isBusy = syncState is AssetSyncState.Busy
-    val hasAnyUrl = primaryUrl.trim().isNotEmpty() || mirrorUrl.trim().isNotEmpty()
+    val builtInFallback = remember { BuildConfig.DEFAULT_FALLBACK_MANIFEST_URL.trim() }
+    val hasAnyUrl = primaryUrl.trim().isNotEmpty() || mirrorUrl.trim().isNotEmpty() || builtInFallback.isNotEmpty()
 
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -138,6 +140,14 @@ internal fun SettingsAssetsTab(
                         unfocusedBorderColor = TarmacBorder
                     )
                 )
+
+                if (builtInFallback.isNotEmpty()) {
+                    Text(
+                        text = "Built-in GitHub Releases fallback is ready automatically if custom hosts are blank or blocked.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RacingGreen
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

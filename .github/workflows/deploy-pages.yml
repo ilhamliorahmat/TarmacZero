@@ -8,6 +8,14 @@ on:
     paths:
       - 'docs/**'
       - '.github/workflows/deploy-pages.yml'
+  workflow_run:
+    workflows:
+      - 'Build TarmacZero Release APK'
+    types:
+      - completed
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -22,6 +30,7 @@ concurrency:
 jobs:
   build:
     name: Prepare GitHub Pages Site
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -46,7 +55,7 @@ jobs:
             process.exit(1);
           }
 
-          let appVersion = '0.1.1.0 (Beta)';
+          let appVersion = '0.2.0.1 (Beta)';
           const gradlePath = path.join(process.cwd(), 'app', 'build.gradle.kts');
           if (fs.existsSync(gradlePath)) {
             const gradleText = fs.readFileSync(gradlePath, 'utf8');
@@ -91,6 +100,16 @@ jobs:
             exit 0
           fi
           python3 scripts/ftps_upload.py --mode site --local-dir _site
+
+      - name: Stage latest tarmaczero.apk for same-origin download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download tarmaczero-latest -p tarmaczero.apk -D _site --clobber; then
+            ls -lh _site/tarmaczero.apk
+          else
+            echo "::notice::No tarmaczero-latest APK found yet; download buttons will fall back to GitHub Releases."
+          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

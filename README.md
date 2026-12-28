@@ -2,7 +2,7 @@
 
 3D procedural low-poly arcade racing game built with Kotlin, Jetpack Compose, Material 3, and OpenGL ES 3.0. Zero external 3D asset files.
 
-**Current Version:** `0.1.1.0 (Beta)`
+**Current Version:** `0.2.0.1 (Beta)`
 
 ## Features
 
@@ -42,10 +42,12 @@ TarmacZero uses a 4-segment `Version.Iteration.Build.Patch (Stage)` scheme:
 | **`Build`** | Revamp milestone | Major visual, UX, or gameplay revamps |
 | **`Patch`** | Maintenance patch | Minor updates, functions, bug fixes, and documentation refinements |
 
-During active early development, builds use the **`0.1.x.x (Beta)`** track. Release builds read `versionName` from `app/build.gradle.kts`.
+During active early development, builds use the **`0.2.x.x (Beta)`** track. Release builds read `versionName` from `app/build.gradle.kts`.
 
 ### Recent Milestones
 
+- **`0.2.0.1 (Beta)`:** Switched promo-site APK downloads to same-origin `./tarmaczero.apk` with `download="tarmaczero.apk"` and automatic GitHub Releases fallback, added pre-packed CI-injected GitHub Releases fallback (`assets-latest/manifest.json`) for anti-bot-resilient asset pack downloads, resized the default procedural **Tarmac Wheelers** car to match the `4.20 m` `.glb` fleet proportions (`0.33 m` wheels, `1.56 m` track), and upgraded guardrail and car-to-car collision to 2D outer-skin convex hulls extracted directly from each car's 3D model vertices (with curb riding flush to the visible guardrail and post-bump guardrail clamping).
+- **`0.2.0.0 (Beta)`:** Added the **Garage Dealership & Modification** update featuring **Tune Points (`TP`)** with wrench icon and dynamic class tiers (`E` to `B`, with `A` to `SS+` coming soon), class-matched AI rivals, reduced race prizes, original brand emblems, per-car level `0` to `5` performance upgrades with truncated `25%` refund downgrade confirmations, Visual color tinting tab, and modular `cars` asset pack support for split body-and-wheel `.glb` vehicles.
 - **`0.1.1.0 (Beta)`:** Complete **Sunlit Apex Telemetry** UI revamp across all screens and overlays. Added chamfered and slanted motorsport shape primitives (`RaceComponents`), an asymmetric Main Menu blade with diagonal `FlameOrange` slash, a broadcast race timing tower and curved 18-segment arc RPM tachometer with shift-light redline, tactile press glow/scale on steering chevrons and sculpted pedals, slimmer floating Garage rails with real `VehicleTuning` next-level delta previews, Career poster tiles with real `TrackGenerator` elevation sparklines and unlock progress bars, LAN Lobby active circuit highlight fix + jargon cleanup + `P1` to `P4` Starting Grid slot cards, and Pause/Podium overlays with a checkered finish header stripe.
 - **`0.1.0.4 (Beta)`:** Added controllable 2D gamepad cursor navigation (`GamepadCursorController`, `GamepadCursorOverlay`) for all non-racing screens (`MAIN_MENU`, `CAREER`, `GARAGE`, `LAN_LOBBY`) and race overlays (`PAUSED`, `FINISHED`). Supports Left Stick / D-pad pointer movement with smooth non-linear acceleration, `A` tap/drag via guarded synthetic `MotionEvent` injection, `B` back navigation, Right Stick smooth scrolling (and 3D Garage rotation), automatic hide on direct touchscreen tap, scoped `graphicsLayer` rendering with zero root recomposition overhead, and JVM unit tests covering cursor gating, velocity clamping, and viewport bounds.
 - **`0.1.0.3 (Beta)`:** Eliminated persistent high-speed animation stutter by moving simulation stepping out of the async `delay(8L)` coroutine loop directly into `GlRaceRenderer.onDrawFrame()` via a VSync-locked `advanceFrame()` 120 Hz fixed sub-step accumulator (max 6 substeps, exact remainder `alpha` interpolation). Switched the race chase camera to heading-locked smooth yaw/height/distance framing, wrapped `wheelSpin` modulo `2*PI` with shortest-angle interpolation, and scoped HUD `StateFlow` collection to `RaceScreenOverlay` at ~15 Hz so the Compose root hosting `GLSurfaceView` no longer recomposes during races.
