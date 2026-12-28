@@ -75,7 +75,9 @@ class GlRaceRenderer(
     private var garagePlatform: GlMesh? = null
     private val trackMeshes = mutableMapOf<Pair<TrackId, TrackBiome>, TrackMeshBundle>()
     private val offscreenTarget = OffscreenRenderTarget()
+    private val weatherRenderer = WeatherEffectRenderer()
     private var importedAssets: ImportedAssetGpuSet? = null
+    private var weatherTimeSec = 0f
 
     private val viewMatrix = FloatArray(16)
     private val projMatrix = FloatArray(16)
@@ -122,6 +124,7 @@ class GlRaceRenderer(
         offscreenTarget.queryHardwareCapabilities()
 
         shader = ShaderProgram()
+        weatherRenderer.initGl()
         carMeshes = ProceduralGeometryFactory.buildCarMeshes()
         garagePlatform = ProceduralGeometryFactory.buildGaragePlatform()
         importedAssets?.release()
@@ -306,10 +309,11 @@ class GlRaceRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
         val trackBundle = ensureTrackMesh(snap.trackId, biome)
+        val weather = snap.weather
         val distParams = RenderDistanceMath.compute(
             baseFarClip = trackBundle.recommendedFarClip,
-            biomeFogStart = biome.fogStart,
-            biomeFogEnd = biome.fogEnd,
+            biomeFogStart = biome.fogStart * weather.fogStartScale,
+            biomeFogEnd = biome.fogEnd * weather.fogEndScale,
             renderDistanceScale = gfx.renderDistance,
             isSandbox = snap.trackId.isSandbox
         )
@@ -383,18 +387,34 @@ class GlRaceRenderer(
         GLES30.glUniform1f(s.uFogStart, distParams.fogStart)
         GLES30.glUniform1f(s.uFogEnd, distParams.fogEnd)
 
-        // Track main surface, road (with optional tiling texture), ground, props, barriers
+        // Distance-culled chunked road & track geometry
         Matrix.setIdentityM(modelMatrix, 0)
         val asphaltTex = importedAssets?.textures?.get(AssetSlot.ASPHALT_TEX)
-        drawMesh(
-            s,
-            trackBundle.roadMesh,
-            modelMatrix,
-            tintArgb = if (asphaltTex != null) 0xFFFFFFFF.toInt() else null,
-            brakeGlow = 0f,
-            texture = asphaltTex
-        )
+        val chunkFar = distParams.farClip
+        for (chunk in trackBundle.roadChunks) {
+            val dx = chunk.centerX - camPosX
+            val dz = chunk.centerZ - camPosZ
+            val limit = chunkFar + chunk.radius
+            if (dx * dx + dz * dz > limit * limit) continue
+            drawMesh(
+                s,
+                chunk.mesh,
+                modelMatrix,
+                tintArgb = if (asphaltTex != null && !snap.trackId.isEndurance) 0xFFFFFFFF.toInt() else null,
+                brakeGlow = 0f,
+                texture = if (snap.trackId.isEndurance) null else asphaltTex
+            )
+        }
+
+        // Ground slab (snapped in UV-tile multiples around camera on huge loops so texture never swims)
         val groundTex = importedAssets?.textures?.get(AssetSlot.GROUND_TEX)
+        Matrix.setIdentityM(modelMatrix, 0)
+        if (trackBundle.isLargeLoop) {
+            val tile = 28f
+            val snapX = kotlin.math.floor((camPosX / tile).toDouble()).toFloat() * tile
+            val snapZ = kotlin.math.floor((camPosZ / tile).toDouble()).toFloat() * tile
+            Matrix.translateM(modelMatrix, 0, snapX, 0f, snapZ)
+        }
         drawMesh(
             s,
             trackBundle.groundMesh,
@@ -403,11 +423,24 @@ class GlRaceRenderer(
             brakeGlow = 0f,
             texture = groundTex
         )
-        drawMesh(s, trackBundle.mainMesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
 
-        // Trackside decorative props (external GLB/OBJ override or procedural fallback)
+        Matrix.setIdentityM(modelMatrix, 0)
+        for (chunk in trackBundle.mainChunks) {
+            val dx = chunk.centerX - camPosX
+            val dz = chunk.centerZ - camPosZ
+            val limit = chunkFar + chunk.radius
+            if (dx * dx + dz * dz > limit * limit) continue
+            drawMesh(s, chunk.mesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
+        }
+
+        // Distance-culled trackside decorative props
         val extProps = importedAssets?.meshes
+        val propLimit = (distParams.fogEnd + 85f).coerceAtMost(chunkFar + 40f)
+        val propLimitSq = propLimit * propLimit
         for (anchor in trackBundle.propAnchors) {
+            val dx = anchor.x - camPosX
+            val dz = anchor.z - camPosZ
+            if (dx * dx + dz * dz > propLimitSq) continue
             Matrix.setIdentityM(propModelMatrix, 0)
             Matrix.translateM(propModelMatrix, 0, anchor.x, anchor.y, anchor.z)
             Matrix.rotateM(propModelMatrix, 0, anchor.yawDeg, 0f, 1f, 0f)
@@ -439,14 +472,22 @@ class GlRaceRenderer(
             }
         }
 
-        // Skip horizon mountain ring draw entirely at very low Render Distance (< 55%)
+        // Distant mountain ring (camera-centered on huge endurance loops)
         if (distParams.drawHorizonRing) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            if (trackBundle.isLargeLoop) {
+                Matrix.translateM(modelMatrix, 0, camPosX, 0f, camPosZ)
+            }
             drawMesh(s, trackBundle.horizonRingMesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
         }
 
         for (car in snap.cars) {
             drawCar(s, cars, car)
         }
+
+        weatherTimeSec += frameDt
+        if (weatherTimeSec > 10_000f) weatherTimeSec -= 10_000f
+        weatherRenderer.draw(vpMatrix, camPosX, camPosY, camPosZ, weather, weatherTimeSec)
     }
 
     private fun drawCar(s: ShaderProgram, meshes: CarMeshSet, car: CarRenderState) {

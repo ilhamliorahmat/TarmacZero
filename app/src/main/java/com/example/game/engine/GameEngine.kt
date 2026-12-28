@@ -137,6 +137,8 @@ class GameEngine(context: Context) {
     private val simLock = Any()
     private var activeTrack: TrackDefinition = TrackGenerator.getTrack(TrackId.SUNLINE_OVAL)
     private var activeBiome: TrackBiome = TrackId.SUNLINE_OVAL.defaultBiome
+    private var activeTargetLaps: Int = TrackId.SUNLINE_OVAL.laps
+    private var activeIsFreePlay: Boolean = false
     private val activeCars = mutableListOf<CarPhysicsState>()
     private val aiControllers = mutableMapOf<Int, CarAiController>()
     private var localCarId: Int = 0
@@ -291,8 +293,17 @@ class GameEngine(context: Context) {
     }
 
     fun startQuickRace() {
-        val randomBiome = TrackBiome.entries.random()
-        startSinglePlayerRace(TrackId.SUNLINE_OVAL, randomBiome)
+        startSinglePlayerRace(TrackId.SUNLINE_OVAL, TrackId.SUNLINE_OVAL.defaultBiome)
+    }
+
+    fun startFreePlayRace(trackId: TrackId, lapsOverride: Int = trackId.laps) {
+        if (trackId.isSandbox || !_profile.value.isTrackUnlocked(trackId)) return
+        startSinglePlayerRace(
+            trackId = trackId,
+            biome = trackId.defaultBiome,
+            lapsOverride = lapsOverride.coerceIn(1, 5),
+            isFreePlay = true
+        )
     }
 
     fun startSandboxTest(biome: TrackBiome = TrackId.SANDBOX_OVAL.defaultBiome) {
@@ -300,15 +311,24 @@ class GameEngine(context: Context) {
         startSinglePlayerRace(TrackId.SANDBOX_OVAL, biome)
     }
 
-    fun startSinglePlayerRace(trackId: TrackId, biome: TrackBiome = trackId.defaultBiome) {
+    fun startSinglePlayerRace(
+        trackId: TrackId,
+        biome: TrackBiome = trackId.defaultBiome,
+        lapsOverride: Int? = null,
+        isFreePlay: Boolean = false
+    ) {
         if (trackId.isSandbox && !_profile.value.devModeUnlocked) return
+        val effectiveBiome = if (trackId.isSandbox && _profile.value.devModeUnlocked) biome else trackId.defaultBiome
+        val effectiveLaps = if (trackId.isSandbox) 0 else (lapsOverride ?: trackId.laps).coerceIn(1, 5)
         lanManager.leaveSession()
         val p = _profile.value
         synchronized(simLock) {
             isLanRace = false
             isLanHost = false
             activeTrack = TrackGenerator.getTrack(trackId)
-            activeBiome = biome
+            activeBiome = effectiveBiome
+            activeTargetLaps = effectiveLaps
+            activeIsFreePlay = isFreePlay
             activeCars.clear()
             aiControllers.clear()
 
@@ -343,6 +363,10 @@ class GameEngine(context: Context) {
                     val skill = when (trackId) {
                         TrackId.SUNLINE_OVAL -> 0.90f + i * 0.035f
                         TrackId.RIDGE_SWITCHBACK -> 0.88f + i * 0.04f
+                        TrackId.OUTBACK_CANYON -> 0.90f + i * 0.032f
+                        TrackId.HARBOR_COAST -> 0.91f + i * 0.030f
+                        TrackId.GLACIER_PASS -> 0.90f + i * 0.034f
+                        TrackId.GRAND_HORIZON -> 0.92f + i * 0.028f
                         TrackId.SANDBOX_OVAL -> 0.92f
                     }
                     val ai = CarPhysicsState(
@@ -397,6 +421,8 @@ class GameEngine(context: Context) {
             isLanHost = isHost
             activeTrack = TrackGenerator.getTrack(trackId)
             activeBiome = trackId.defaultBiome
+            activeTargetLaps = trackId.laps
+            activeIsFreePlay = false
             activeCars.clear()
             aiControllers.clear()
             localCarId = myPlayerId
@@ -520,7 +546,12 @@ class GameEngine(context: Context) {
         if (isLanRace) {
             exitToMenu()
         } else {
-            startSinglePlayerRace(activeTrack.trackId, activeBiome)
+            startSinglePlayerRace(
+                trackId = activeTrack.trackId,
+                biome = activeBiome,
+                lapsOverride = activeTargetLaps,
+                isFreePlay = activeIsFreePlay
+            )
         }
     }
 
@@ -919,7 +950,7 @@ class GameEngine(context: Context) {
                     track = activeTrack,
                     dt = dt,
                     totalRaceMs = totalRaceMsNow,
-                    targetLaps = activeTrack.trackId.laps,
+                    targetLaps = activeTargetLaps,
                     allowMovement = allowMovement
                 )
             }
@@ -953,11 +984,15 @@ class GameEngine(context: Context) {
                 soundManager.updateEngineLoop(0f, 0f, isRacing = false)
                 val sorted = sortRaceStandings(activeCars.filter { it.remoteConnected })
                 val place = (sorted.indexOfFirst { it.id == localCar.id } + 1).coerceAtLeast(1)
-                creditsEarnedThisRace = CarCatalog.rewardForRace(
-                    trackId = activeTrack.trackId,
-                    place = place,
-                    activeTp = _profile.value.activeTp
-                )
+                creditsEarnedThisRace = if (activeIsFreePlay) {
+                    0
+                } else {
+                    CarCatalog.rewardForRace(
+                        trackId = activeTrack.trackId,
+                        place = place,
+                        activeTp = _profile.value.activeTp
+                    )
+                }
                 finishToRecord = Triple(activeTrack.trackId, place, localCar.bestLapMs to creditsEarnedThisRace)
             }
         }
@@ -1036,6 +1071,7 @@ class GameEngine(context: Context) {
             mode = mode,
             trackId = activeTrack.trackId,
             biome = activeBiome,
+            weather = activeTrack.trackId.weather,
             graphics = p.graphics,
             cars = carsCopy,
             focusCarId = localCarId,
@@ -1150,7 +1186,7 @@ class GameEngine(context: Context) {
                 speedKmh = ((local?.speedMps() ?: 0f) * 3.6f).toInt(),
                 maxSpeedKmh = ((local?.tuning?.maxForwardSpeedMps ?: 45f) * 3.6f).toInt(),
                 lap = local?.lap ?: 1,
-                totalLaps = activeTrack.trackId.laps,
+                totalLaps = activeTargetLaps,
                 position = pos,
                 totalCars = sorted.size.coerceAtLeast(1),
                 currentLapMs = local?.currentLapElapsedMs ?: 0L,

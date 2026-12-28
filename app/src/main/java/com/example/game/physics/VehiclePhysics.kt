@@ -278,8 +278,13 @@ object VehiclePhysics {
             }
 
             if (handbrake) {
-                forwardVel *= (1f - 1.35f * dt).coerceAtLeast(0f)
-                isBraking = true
+                if (abs(forwardVel) > 8f && throttle > 0.25f) {
+                    // Asphalt Nitro-style power slide preserves corner entry momentum on throttle
+                    forwardVel *= (1f - 0.28f * dt).coerceAtLeast(0f)
+                } else {
+                    forwardVel *= (1f - 0.72f * dt).coerceAtLeast(0f)
+                }
+                isBraking = throttle <= 0.25f
             }
 
             // Aero drag + rolling resistance
@@ -294,18 +299,28 @@ object VehiclePhysics {
 
         forwardVel = forwardVel.coerceIn(-car.tuning.maxReverseSpeedMps, car.tuning.maxForwardSpeedMps)
 
-        // Speed-sensitive steering with controlled slip (right steer = negative yaw in RH OpenGL)
+        // Speed-sensitive steering with Asphalt Nitro drift authority & counter-steer damping
+        val wasDrifting = car.drifting
         val speedAbs = abs(forwardVel)
         val steerFactor = (speedAbs / 5.5f).coerceIn(0f, 1f)
-        val highSpeedDamp = 1f / (1f + speedAbs * 0.022f)
+        val highSpeedDamp = 1f / (1f + speedAbs * 0.020f)
         val dirSign = if (forwardVel >= -0.25f) 1f else -1f
-        val driftBoost = if (handbrake) 1.38f else 1f
+        val isPowerSliding = handbrake && speedAbs > 8f && !car.finished
+        val isCounterSteering = isPowerSliding && abs(lateralVel) > 2.2f &&
+            (steerInput * lateralVel > 0f)
+        val driftBoost = when {
+            isCounterSteering -> 0.88f
+            isPowerSliding -> 1.48f
+            handbrake -> 1.24f
+            else -> 1f
+        }
         val yawDelta = -steerInput * car.tuning.steerRateRad * steerFactor * highSpeedDamp * driftBoost * dirSign * dt
         car.headingYaw = normalizeAngleRad(car.headingYaw + yawDelta)
 
-        // Character-specific corner momentum bleed (e.g. heavy muscle cars pulling hard on straights)
+        // Mild corner bleed for heavy muscle cars (halved during controlled power slides)
         if (!car.finished && car.tuning.cornerSpeedBleed > 0f && abs(steerInput) > 0.15f && forwardVel > 10f) {
-            val bleed = car.tuning.cornerSpeedBleed * abs(steerInput) * (forwardVel / 22f) * 14f * dt
+            val slideScale = if (isPowerSliding) 0.45f else 1f
+            val bleed = car.tuning.cornerSpeedBleed * abs(steerInput) * (forwardVel / 22f) * 14f * slideScale * dt
             forwardVel = max(8f, forwardVel - bleed)
         }
 
@@ -315,17 +330,24 @@ object VehiclePhysics {
         val nrx = -nfz
         val nrz = nfx
 
-        // Lateral grip vs handbrake drift slip
-        val grip = if (handbrake) car.tuning.lateralGrip * 0.28f else car.tuning.lateralGrip
-        val damp = (grip * dt).coerceIn(0f, 1f)
-        lateralVel *= (1f - damp)
-
-        // Subtle outward slip kick during high-speed handbrake turn
-        if (handbrake && speedAbs > 9f) {
-            lateralVel -= steerInput * speedAbs * 0.35f * dt
+        // Asphalt Nitro lateral slip envelope: locked-in slide, no runaway spin-outs, snappy release
+        if (isPowerSliding) {
+            val maxSlip = speedAbs * 0.54f
+            val targetSlip = (-steerInput * speedAbs * 0.34f).coerceIn(-maxSlip, maxSlip)
+            val blendRate = if (isCounterSteering) 7.5f else 5.2f
+            lateralVel += (targetSlip - lateralVel) * (blendRate * dt).coerceIn(0f, 1f)
+            lateralVel = lateralVel.coerceIn(-maxSlip, maxSlip)
+        } else {
+            val grip = when {
+                handbrake -> car.tuning.lateralGrip * 0.45f
+                wasDrifting -> max(car.tuning.lateralGrip * 1.9f, 16.0f)
+                else -> car.tuning.lateralGrip
+            }
+            val damp = (grip * dt).coerceIn(0f, 1f)
+            lateralVel *= (1f - damp)
         }
 
-        val drifting = (abs(lateralVel) > 3.2f && speedAbs > 8f) || (handbrake && speedAbs > 6f)
+        val drifting = (abs(lateralVel) > 2.8f && speedAbs > 8f) || (handbrake && speedAbs > 6f)
 
         car.vx = nfx * forwardVel + nrx * lateralVel
         car.vz = nfz * forwardVel + nrz * lateralVel

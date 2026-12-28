@@ -1,6 +1,7 @@
 package com.example.game.track
 
 import com.example.game.model.TrackId
+import com.example.game.model.TrackSurface
 import kotlin.math.sqrt
 
 data class Vec3(val x: Float, val y: Float, val z: Float) {
@@ -26,7 +27,8 @@ data class TrackSample(
     val right: Vec3,
     val up: Vec3,
     val distanceFromStart: Float,
-    val curvature: Float
+    val curvature: Float,
+    val surface: TrackSurface = TrackSurface.ASPHALT
 )
 
 data class TrackProjection(
@@ -73,7 +75,8 @@ data class TrackDefinition(
         var bestDistSq = Float.MAX_VALUE
 
         if (hintIndex != null && hintIndex in 0 until n) {
-            val window = 28
+            val avgSeg = (totalLength / n.coerceAtLeast(1)).coerceAtLeast(1f)
+            val window = kotlin.math.max(28, (96f / avgSeg).toInt()).coerceAtMost(n / 2)
             for (offset in -window..window) {
                 val idx = ((hintIndex + offset) % n + n) % n
                 val s = samples[idx]
@@ -86,7 +89,7 @@ data class TrackDefinition(
                 }
             }
             // Fallback to full scan if somehow far from hint
-            if (bestDistSq > 40f * 40f) {
+            if (bestDistSq > 55f * 55f) {
                 for (idx in 0 until n) {
                     val s = samples[idx]
                     val dx = x - s.position.x

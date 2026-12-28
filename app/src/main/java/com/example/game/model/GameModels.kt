@@ -8,6 +8,7 @@ import kotlin.math.abs
 enum class ScreenRoute {
     MAIN_MENU,
     CAREER,
+    FREE_PLAY,
     GARAGE,
     SETTINGS,
     ABOUT,
@@ -22,6 +23,65 @@ enum class RenderMode {
 }
 
 data class RGB(val r: Float, val g: Float, val b: Float)
+
+enum class TrackSurface(
+    val displayName: String,
+    val roadA: RGB,
+    val roadB: RGB,
+    val edgeLine: RGB,
+    val centerLine: RGB,
+    val showCenterDash: Boolean,
+    val curbBlendToSurface: Float
+) {
+    ASPHALT(
+        displayName = "Asphalt",
+        roadA = RGB(0.17f, 0.18f, 0.21f),
+        roadB = RGB(0.20f, 0.21f, 0.24f),
+        edgeLine = RGB(0.88f, 0.90f, 0.92f),
+        centerLine = RGB(0.94f, 0.95f, 0.96f),
+        showCenterDash = true,
+        curbBlendToSurface = 0f
+    ),
+    TARMACADAM(
+        displayName = "Tarmacadam",
+        roadA = RGB(0.26f, 0.26f, 0.28f),
+        roadB = RGB(0.31f, 0.30f, 0.31f),
+        edgeLine = RGB(0.76f, 0.75f, 0.71f),
+        centerLine = RGB(0.88f, 0.74f, 0.32f),
+        showCenterDash = true,
+        curbBlendToSurface = 0.22f
+    ),
+    DIRT(
+        displayName = "Dirt",
+        roadA = RGB(0.56f, 0.37f, 0.21f),
+        roadB = RGB(0.62f, 0.42f, 0.25f),
+        edgeLine = RGB(0.46f, 0.30f, 0.17f),
+        centerLine = RGB(0.64f, 0.46f, 0.28f),
+        showCenterDash = false,
+        curbBlendToSurface = 0.55f
+    ),
+    SNOW(
+        displayName = "Snow",
+        roadA = RGB(0.80f, 0.85f, 0.91f),
+        roadB = RGB(0.87f, 0.91f, 0.96f),
+        edgeLine = RGB(0.50f, 0.60f, 0.72f),
+        centerLine = RGB(0.70f, 0.78f, 0.86f),
+        showCenterDash = false,
+        curbBlendToSurface = 0.38f
+    )
+}
+
+enum class TrackWeather(
+    val displayName: String,
+    val fogStartScale: Float,
+    val fogEndScale: Float
+) {
+    CLEAR("Clear", 1.0f, 1.0f),
+    MIST("Mist", 0.72f, 0.78f),
+    LIGHT_RAIN("Light Rain", 0.80f, 0.84f),
+    SNOWFALL("Snowfall", 0.66f, 0.74f),
+    DUST_WIND("Dust Wind", 0.70f, 0.78f)
+}
 
 enum class TrackBiome(
     val displayName: String,
@@ -124,6 +184,46 @@ enum class TrackBiome(
         cornerCurbB = RGB(0.92f, 0.84f, 0.74f),
         pylonLamp = RGB(1.00f, 0.72f, 0.26f),
         gantryAccent = RGB(1.00f, 0.45f, 0.14f)
+    ),
+    COASTAL(
+        displayName = "Coastal",
+        sky = RGB(0.48f, 0.72f, 0.90f),
+        fogStart = 115f,
+        fogEnd = 460f,
+        lightX = 0.36f, lightY = 0.82f, lightZ = -0.44f,
+        ground = RGB(0.24f, 0.46f, 0.48f),
+        shoulderA = RGB(0.72f, 0.66f, 0.48f),
+        shoulderB = RGB(0.32f, 0.50f, 0.28f),
+        mountainA = RGB(0.34f, 0.50f, 0.56f),
+        mountainB = RGB(0.46f, 0.60f, 0.66f),
+        foliageA = RGB(0.16f, 0.46f, 0.28f),
+        foliageB = RGB(0.22f, 0.54f, 0.30f),
+        straightCurbA = RGB(0.18f, 0.60f, 0.82f),
+        straightCurbB = RGB(0.95f, 0.94f, 0.90f),
+        cornerCurbA = RGB(0.96f, 0.66f, 0.18f),
+        cornerCurbB = RGB(0.96f, 0.96f, 0.94f),
+        pylonLamp = RGB(0.98f, 0.86f, 0.52f),
+        gantryAccent = RGB(0.16f, 0.68f, 0.88f)
+    ),
+    GLACIER(
+        displayName = "Glacier",
+        sky = RGB(0.72f, 0.82f, 0.92f),
+        fogStart = 90f,
+        fogEnd = 390f,
+        lightX = -0.44f, lightY = 0.70f, lightZ = 0.52f,
+        ground = RGB(0.82f, 0.88f, 0.94f),
+        shoulderA = RGB(0.74f, 0.81f, 0.89f),
+        shoulderB = RGB(0.88f, 0.92f, 0.97f),
+        mountainA = RGB(0.58f, 0.68f, 0.78f),
+        mountainB = RGB(0.84f, 0.90f, 0.96f),
+        foliageA = RGB(0.18f, 0.32f, 0.34f),
+        foliageB = RGB(0.58f, 0.68f, 0.74f),
+        straightCurbA = RGB(0.24f, 0.62f, 0.94f),
+        straightCurbB = RGB(0.92f, 0.96f, 1.00f),
+        cornerCurbA = RGB(0.92f, 0.28f, 0.26f),
+        cornerCurbB = RGB(0.94f, 0.97f, 1.00f),
+        pylonLamp = RGB(0.76f, 0.92f, 1.00f),
+        gantryAccent = RGB(0.24f, 0.68f, 0.96f)
     )
 }
 
@@ -213,12 +313,15 @@ enum class TrackId(
     val rewardThird: Int,
     val rewardFourth: Int,
     val defaultBiome: TrackBiome,
+    val weather: TrackWeather = TrackWeather.CLEAR,
+    val surfaceSummary: String = "Asphalt",
+    val isEndurance: Boolean = false,
     val isSandbox: Boolean = false
 ) {
     SUNLINE_OVAL(
         id = 0,
         displayName = "Sunline Sweeper",
-        subtitle = "Flowing high-speed grand circuit with sweeping curves and chicane",
+        subtitle = "Intro grand circuit with sweeping curves and chicane",
         laps = 3,
         unlockCost = 0,
         roadHalfWidth = 8.6f,
@@ -226,12 +329,14 @@ enum class TrackId(
         rewardSecond = 140,
         rewardThird = 85,
         rewardFourth = 45,
-        defaultBiome = TrackBiome.SUNLIT
+        defaultBiome = TrackBiome.SUNLIT,
+        weather = TrackWeather.CLEAR,
+        surfaceSummary = "Asphalt"
     ),
     RIDGE_SWITCHBACK(
         id = 1,
         displayName = "Ridge Switchback",
-        subtitle = "Mountain pass climb with cresting hairpin and downhill esses",
+        subtitle = "Intro mountain climb with hairpin crest and downhill esses",
         laps = 3,
         unlockCost = 1800,
         roadHalfWidth = 7.6f,
@@ -239,7 +344,73 @@ enum class TrackId(
         rewardSecond = 240,
         rewardThird = 145,
         rewardFourth = 75,
-        defaultBiome = TrackBiome.ALPINE
+        defaultBiome = TrackBiome.ALPINE,
+        weather = TrackWeather.MIST,
+        surfaceSummary = "Asphalt"
+    ),
+    OUTBACK_CANYON(
+        id = 2,
+        displayName = "Outback Canyon Run",
+        subtitle = "Massive 12.5 km red-rock loop mixing dirt trails and tarmacadam",
+        laps = 1,
+        unlockCost = 3200,
+        roadHalfWidth = 9.4f,
+        rewardFirst = 650,
+        rewardSecond = 420,
+        rewardThird = 260,
+        rewardFourth = 140,
+        defaultBiome = TrackBiome.CANYON,
+        weather = TrackWeather.DUST_WIND,
+        surfaceSummary = "Dirt + Tarmacadam",
+        isEndurance = true
+    ),
+    HARBOR_COAST(
+        id = 3,
+        displayName = "Harbor Coast Highway",
+        subtitle = "Sweeping 14 km coastal endurance drive under passing rain",
+        laps = 1,
+        unlockCost = 5000,
+        roadHalfWidth = 9.6f,
+        rewardFirst = 850,
+        rewardSecond = 550,
+        rewardThird = 340,
+        rewardFourth = 180,
+        defaultBiome = TrackBiome.COASTAL,
+        weather = TrackWeather.LIGHT_RAIN,
+        surfaceSummary = "Tarmacadam + Asphalt",
+        isEndurance = true
+    ),
+    GLACIER_PASS(
+        id = 4,
+        displayName = "Glacier Pass Expedition",
+        subtitle = "High-altitude 16 km snow and tarmacadam pass in snowfall",
+        laps = 1,
+        unlockCost = 7500,
+        roadHalfWidth = 9.2f,
+        rewardFirst = 1100,
+        rewardSecond = 720,
+        rewardThird = 450,
+        rewardFourth = 240,
+        defaultBiome = TrackBiome.GLACIER,
+        weather = TrackWeather.SNOWFALL,
+        surfaceSummary = "Snow + Tarmacadam",
+        isEndurance = true
+    ),
+    GRAND_HORIZON(
+        id = 5,
+        displayName = "Grand Horizon Tour",
+        subtitle = "Flagship 20 km all-surface tour through asphalt, tarmacadam, dirt, and snow",
+        laps = 1,
+        unlockCost = 10000,
+        roadHalfWidth = 9.8f,
+        rewardFirst = 1500,
+        rewardSecond = 980,
+        rewardThird = 620,
+        rewardFourth = 320,
+        defaultBiome = TrackBiome.TWILIGHT,
+        weather = TrackWeather.MIST,
+        surfaceSummary = "All Surfaces",
+        isEndurance = true
     ),
     SANDBOX_OVAL(
         id = 99,
@@ -253,6 +424,8 @@ enum class TrackId(
         rewardThird = 0,
         rewardFourth = 0,
         defaultBiome = TrackBiome.SUNLIT,
+        weather = TrackWeather.CLEAR,
+        surfaceSummary = "Asphalt",
         isSandbox = true
     );
 
@@ -442,6 +615,7 @@ data class RenderSnapshot(
     val mode: RenderMode = RenderMode.MENU_ORBIT,
     val trackId: TrackId = TrackId.SUNLINE_OVAL,
     val biome: TrackBiome = TrackBiome.SUNLIT,
+    val weather: TrackWeather = TrackWeather.CLEAR,
     val graphics: GraphicsSettings = GraphicsSettings(),
     val cars: List<CarRenderState> = emptyList(),
     val focusCarId: Int = 0,

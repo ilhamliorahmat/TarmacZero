@@ -740,8 +740,79 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun appVersionConfig_is0201BetaBuild8() {
-        assertEquals("0.2.0.1 (Beta)", com.example.BuildConfig.VERSION_NAME)
-        assertEquals(8, com.example.BuildConfig.VERSION_CODE)
+    fun enduranceTracks_matchTargetLengthsSurfacesAndNoGaps() {
+        val expectations = listOf(
+            Triple(TrackId.OUTBACK_CANYON, 12_500f, setOf(com.example.game.model.TrackSurface.DIRT, com.example.game.model.TrackSurface.TARMACADAM)),
+            Triple(TrackId.HARBOR_COAST, 14_000f, setOf(com.example.game.model.TrackSurface.TARMACADAM, com.example.game.model.TrackSurface.ASPHALT)),
+            Triple(TrackId.GLACIER_PASS, 16_000f, setOf(com.example.game.model.TrackSurface.SNOW, com.example.game.model.TrackSurface.TARMACADAM)),
+            Triple(
+                TrackId.GRAND_HORIZON,
+                20_000f,
+                setOf(
+                    com.example.game.model.TrackSurface.ASPHALT,
+                    com.example.game.model.TrackSurface.TARMACADAM,
+                    com.example.game.model.TrackSurface.DIRT,
+                    com.example.game.model.TrackSurface.SNOW
+                )
+            )
+        )
+        for ((trackId, targetLen, expectedSurfaces) in expectations) {
+            val track = TrackGenerator.buildTrack(trackId)
+            assertEquals("Length mismatch for $trackId", targetLen, track.totalLength, targetLen * 0.025f)
+            assertTrue("Expected non-empty minimap for $trackId", track.minimapPoints.size in 40..220)
+            val presentSurfaces = track.samples.map { it.surface }.toSet()
+            assertEquals("Surface mix mismatch for $trackId", expectedSurfaces, presentSurfaces)
+
+            val avgSeg = track.totalLength / track.sampleCount
+            for (i in 0 until track.sampleCount) {
+                val a = track.sampleAt(i).position
+                val b = track.sampleAt(i + 1).position
+                val step = kotlin.math.sqrt((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z))
+                assertTrue("Teleport gap on $trackId at $i: $step vs avg $avgSeg", step < avgSeg * 2.5f)
+            }
+            assertTrue("Endurance track $trackId must flag isEndurance", trackId.isEndurance)
+        }
+    }
+
+    @Test
+    fun asphaltNitroDrift_preservesMomentumAndStabilizesOnRelease() {
+        val track = TrackGenerator.buildTrack(TrackId.SANDBOX_OVAL)
+        val car = com.example.game.physics.CarPhysicsState(
+            id = 0, name = "Drifter", bodyColorArgb = 0, accentColorArgb = 0,
+            isLocalPlayer = true, isAi = false, isRemote = false,
+            tuning = VehicleTuning.fromUpgrades(com.example.game.model.UpgradeLevels())
+        )
+        car.resetOnGrid(track, 0)
+        val s0 = track.sampleAt(0)
+        val startSpeed = 34f
+        car.vx = s0.forward.x * startSpeed
+        car.vz = s0.forward.z * startSpeed
+        car.signedSpeed = startSpeed
+
+        val driftInput = com.example.game.model.ControlInput(throttle = 1f, steer = 0.85f, handbrake = true)
+        repeat(60) { // 0.5 s power slide at 120 Hz
+            com.example.game.physics.VehiclePhysics.step(
+                car, driftInput, track, dt = 1f / 120f, totalRaceMs = 0L, targetLaps = 3, allowMovement = true
+            )
+        }
+        assertTrue("Car should be actively drifting", car.drifting)
+        assertTrue("Nitro drift should preserve high forward momentum (got ${car.signedSpeed})", car.signedSpeed >= 24f)
+
+        val releaseInput = com.example.game.model.ControlInput(throttle = 1f, steer = 0f, handbrake = false)
+        repeat(45) { // 0.375 s release snap-straighten
+            com.example.game.physics.VehiclePhysics.step(
+                car, releaseInput, track, dt = 1f / 120f, totalRaceMs = 0L, targetLaps = 3, allowMovement = true
+            )
+        }
+        val fx = kotlin.math.sin(car.headingYaw)
+        val fz = kotlin.math.cos(car.headingYaw)
+        val lateralVel = kotlin.math.abs(car.vx * (-fz) + car.vz * fx)
+        assertTrue("Lateral slip should cleanly snap out after release (got $lateralVel)", lateralVel < 1.2f)
+    }
+
+    @Test
+    fun appVersionConfig_is0210BetaBuild9() {
+        assertEquals("0.2.1.0 (Beta)", com.example.BuildConfig.VERSION_NAME)
+        assertEquals(9, com.example.BuildConfig.VERSION_CODE)
     }
 }

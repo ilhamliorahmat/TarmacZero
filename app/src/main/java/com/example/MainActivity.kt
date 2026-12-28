@@ -54,6 +54,7 @@ import com.example.ui.hud.RaceHudOverlay
 import com.example.ui.lobby.LanLobbyScreen
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CareerScreen
+import com.example.ui.screens.FreePlayScreen
 import com.example.ui.screens.MainMenuScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AsphaltWhite
@@ -288,6 +289,7 @@ private fun TarmacZeroApp(
                     inputMode = inputMode,
                     gamepadName = gamepadName,
                     onQuickRace = { gameEngine.startQuickRace() },
+                    onOpenFreePlay = { gameEngine.navigateTo(ScreenRoute.FREE_PLAY) },
                     onOpenCareer = { gameEngine.navigateTo(ScreenRoute.CAREER) },
                     onOpenLan = { gameEngine.navigateTo(ScreenRoute.LAN_LOBBY) },
                     onOpenGarage = { gameEngine.navigateTo(ScreenRoute.GARAGE) },
@@ -296,12 +298,21 @@ private fun TarmacZeroApp(
                     onExitClick = { showExitDialog = true }
                 )
             }
+            ScreenRoute.FREE_PLAY -> {
+                FreePlayScreen(
+                    profile = profile,
+                    onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
+                    onStartFreePlay = { trackId, laps ->
+                        gameEngine.startFreePlayRace(trackId, laps)
+                    }
+                )
+            }
             ScreenRoute.CAREER -> {
                 CareerScreen(
                     profile = profile,
                     onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
-                    onStartTrack = { trackId, biome ->
-                        gameEngine.startSinglePlayerRace(trackId, biome ?: trackId.defaultBiome)
+                    onStartTrack = { trackId ->
+                        gameEngine.startSinglePlayerRace(trackId, trackId.defaultBiome)
                     },
                     onUnlockTrack = { gameEngine.unlockTrack(it) }
                 )

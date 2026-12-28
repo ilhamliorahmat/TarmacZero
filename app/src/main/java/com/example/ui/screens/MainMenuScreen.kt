@@ -62,6 +62,7 @@ fun MainMenuScreen(
     inputMode: InputMode,
     gamepadName: String?,
     onQuickRace: () -> Unit,
+    onOpenFreePlay: () -> Unit,
     onOpenCareer: () -> Unit,
     onOpenLan: () -> Unit,
     onOpenGarage: () -> Unit,
@@ -119,15 +120,28 @@ fun MainMenuScreen(
 
                 Spacer(Modifier.height(2.dp))
 
-                TarmacPrimaryButton(
-                    text = "Quick Race",
-                    onClick = onQuickRace,
-                    icon = Icons.Default.PlayArrow,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    testTag = "menu_quick_race_button"
-                )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TarmacPrimaryButton(
+                        text = "Quick Race",
+                        onClick = onQuickRace,
+                        icon = Icons.Default.PlayArrow,
+                        modifier = Modifier.weight(1.15f),
+                        testTag = "menu_quick_race_button"
+                    )
+                    TarmacSecondaryButton(
+                        text = "Free Play",
+                        onClick = onOpenFreePlay,
+                        icon = Icons.Default.PlayArrow,
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier.weight(1f),
+                        testTag = "menu_free_play_button"
+                    )
+                }
                 Text(
-                    text = "${TrackId.SUNLINE_OVAL.displayName.uppercase()}  |  ${TrackId.SUNLINE_OVAL.laps} LAPS",
+                    text = "${TrackId.SUNLINE_OVAL.displayName.uppercase()}  |  ${TrackId.SUNLINE_OVAL.defaultBiome.displayName.uppercase()}  |  ${TrackId.SUNLINE_OVAL.laps} LAPS",
                     style = MaterialTheme.typography.labelSmall,
                     color = AmberGold,
                     modifier = Modifier.padding(start = 6.dp)
