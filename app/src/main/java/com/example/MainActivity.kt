@@ -188,9 +188,14 @@ private fun TarmacZeroApp(
     val lanState by gameEngine.lanState.collectAsStateWithLifecycle()
     val telemetry by gameEngine.telemetry.collectAsStateWithLifecycle()
     val installedPacks by gameEngine.installedPacks.collectAsStateWithLifecycle()
+    val remoteCatalog by gameEngine.remoteCatalog.collectAsStateWithLifecycle()
+    val hasAssetUpdates by gameEngine.hasAssetUpdates.collectAsStateWithLifecycle()
     val assetSyncState by gameEngine.assetSyncState.collectAsStateWithLifecycle()
     val garagePreviewCarId by gameEngine.garagePreviewCarId.collectAsStateWithLifecycle()
     val loadedPackCarIds by gameEngine.loadedPackCarIds.collectAsStateWithLifecycle()
+    val loadedPackMapIds by gameEngine.loadedPackMapIds.collectAsStateWithLifecycle()
+    val mapRecipesById by gameEngine.mapRecipesById.collectAsStateWithLifecycle()
+    val pendingAssetsFilter by gameEngine.pendingAssetsFilter.collectAsStateWithLifecycle()
     val inputMode by gameEngine.inputManager.inputMode.collectAsStateWithLifecycle()
     val gamepadName by gameEngine.inputManager.gamepadName.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
@@ -295,26 +300,37 @@ private fun TarmacZeroApp(
                     onOpenGarage = { gameEngine.navigateTo(ScreenRoute.GARAGE) },
                     onOpenSettings = { gameEngine.navigateTo(ScreenRoute.SETTINGS) },
                     onOpenAbout = { gameEngine.navigateTo(ScreenRoute.ABOUT) },
-                    onExitClick = { showExitDialog = true }
+                    onExitClick = { showExitDialog = true },
+                    hasAssetUpdates = hasAssetUpdates
                 )
             }
             ScreenRoute.FREE_PLAY -> {
                 FreePlayScreen(
                     profile = profile,
+                    loadedPackMapIds = loadedPackMapIds,
+                    mapRecipesById = mapRecipesById,
                     onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
                     onStartFreePlay = { trackId, laps ->
                         gameEngine.startFreePlayRace(trackId, laps)
+                    },
+                    onOpenMapsDlc = {
+                        gameEngine.openAssetsWithFilter(com.example.game.assets.AssetPackCategory.MAPS)
                     }
                 )
             }
             ScreenRoute.CAREER -> {
                 CareerScreen(
                     profile = profile,
+                    loadedPackMapIds = loadedPackMapIds,
+                    mapRecipesById = mapRecipesById,
                     onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
                     onStartTrack = { trackId ->
                         gameEngine.startSinglePlayerRace(trackId, trackId.defaultBiome)
                     },
-                    onUnlockTrack = { gameEngine.unlockTrack(it) }
+                    onUnlockTrack = { gameEngine.unlockTrack(it) },
+                    onOpenMapsDlc = {
+                        gameEngine.openAssetsWithFilter(com.example.game.assets.AssetPackCategory.MAPS)
+                    }
                 )
             }
             ScreenRoute.GARAGE -> {
@@ -331,7 +347,10 @@ private fun TarmacZeroApp(
                     onSelectColors = { body, accent -> gameEngine.setCarColors(body, accent) },
                     onSetCarTint = { carId, tint -> gameEngine.setCarTint(carId, tint) },
                     onPurchaseUpgrade = { carId, type -> gameEngine.buyCarUpgrade(carId, type) },
-                    onDowngradeUpgrade = { carId, type -> gameEngine.downgradeCarUpgrade(carId, type) }
+                    onDowngradeUpgrade = { carId, type -> gameEngine.downgradeCarUpgrade(carId, type) },
+                    onOpenCarsDlc = {
+                        gameEngine.openAssetsWithFilter(com.example.game.assets.AssetPackCategory.CARS)
+                    }
                 )
             }
             ScreenRoute.SETTINGS -> {
@@ -348,15 +367,26 @@ private fun TarmacZeroApp(
                     onRescanGamepad = { gameEngine.rescanGamepad() },
                     onRecalibrateSensor = { gameEngine.recalibrateSensorCenter() },
                     onSetShowTelemetryOverlay = { gameEngine.setShowTelemetryOverlay(it) },
-                    onStartSandbox = { biome -> gameEngine.startSandboxTest(biome) },
+                    onStartDevTestTrack = { trackId, biome, slopePct ->
+                        gameEngine.startDevTestTrack(trackId, biome, slopePct)
+                    },
                     onSetDevCredits = { amount -> gameEngine.setDevCredits(amount) },
                     onLockDevMode = { gameEngine.lockDevMode() },
                     onResetCareerProgress = { gameEngine.resetCareerProgress() },
                     installedPacks = installedPacks,
+                    loadedPackMapIds = loadedPackMapIds,
+                    remoteCatalog = remoteCatalog,
                     assetSyncState = assetSyncState,
+                    hasAssetUpdates = hasAssetUpdates,
+                    initialAssetsFilter = pendingAssetsFilter,
+                    onConsumeInitialAssetsFilter = { gameEngine.clearPendingAssetsFilter() },
                     onUpdateAudioSettings = { gameEngine.updateAudioSettings(it) },
                     onUpdateAssetSettings = { gameEngine.updateAssetSettings(it) },
+                    onCheckAssetCatalog = { primary, mirror -> gameEngine.checkAssetCatalog(primary, mirror, silent = false) },
+                    onInstallCatalogPack = { packId -> gameEngine.installCatalogPack(packId) },
+                    onInstallBatchPacks = { entries -> gameEngine.installBatchCatalogPacks(entries) },
                     onSyncAssetsRemote = { primary, mirror -> gameEngine.syncAssetsFromRemote(primary, mirror) },
+                    onCancelAssetSync = { gameEngine.cancelAssetSync() },
                     onImportAssetZip = {
                         zipPickerLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                     },
@@ -375,6 +405,7 @@ private fun TarmacZeroApp(
                 LanLobbyScreen(
                     profile = profile,
                     lanState = lanState,
+                    loadedPackMapIds = loadedPackMapIds,
                     onBack = { gameEngine.navigateTo(ScreenRoute.MAIN_MENU) },
                     onHostLobby = { gameEngine.hostLanLobby(it) },
                     onSelectTrack = { gameEngine.lanManager.selectHostTrack(it) },
@@ -383,7 +414,10 @@ private fun TarmacZeroApp(
                     onJoinDiscovered = { gameEngine.joinDiscoveredHost(it) },
                     onJoinManual = { ip, port -> gameEngine.joinLanByIp(ip, port) },
                     onStartRace = { gameEngine.lanManager.broadcastStartRace() },
-                    onLeaveLobby = { gameEngine.lanManager.leaveSession() }
+                    onLeaveLobby = { gameEngine.lanManager.leaveSession() },
+                    onOpenMapsDlc = {
+                        gameEngine.openAssetsWithFilter(com.example.game.assets.AssetPackCategory.MAPS)
+                    }
                 )
             }
             ScreenRoute.RACING -> {
@@ -415,11 +449,13 @@ private fun TarmacZeroApp(
 @Composable
 private fun RaceScreenOverlay(gameEngine: GameEngine) {
     val hud by gameEngine.hud.collectAsStateWithLifecycle()
+    val mapRecipesById by gameEngine.mapRecipesById.collectAsStateWithLifecycle()
     RaceHudOverlay(
         hud = hud,
         inputManager = gameEngine.inputManager,
         onPauseClick = { gameEngine.togglePause() },
-        onRecenterSensor = { gameEngine.recalibrateSensorCenter() }
+        onRecenterSensor = { gameEngine.recalibrateSensorCenter() },
+        mapRecipesById = mapRecipesById
     )
     if (hud.phase == RacePhase.PAUSED) {
         PauseMenuOverlay(

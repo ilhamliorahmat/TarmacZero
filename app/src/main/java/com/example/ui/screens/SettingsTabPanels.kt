@@ -430,14 +430,19 @@ internal fun SettingsDevTab(
     telemetry: TelemetrySnapshot,
     currentCredits: Int,
     showTelemetryOverlay: Boolean,
+    loadedPackMapIds: Set<String> = emptySet(),
     onSetShowTelemetryOverlay: (Boolean) -> Unit,
     onSetDevCredits: (Int) -> Unit,
-    onStartSandbox: (TrackBiome) -> Unit,
+    onStartDevTestTrack: (com.example.game.model.TrackId, TrackBiome, Float) -> Unit,
+    onOpenMapsDlc: () -> Unit = {},
     onLockDevMode: () -> Unit
 ) {
-    var sandboxBiome by remember { mutableStateOf(TrackBiome.SUNLIT) }
+    var selectedTestTrack by remember { mutableStateOf(com.example.game.model.TrackId.SANDBOX_OVAL) }
+    var sandboxBiome by remember { mutableStateOf(TrackBiome.HIGHLAND) }
+    var slopePct by remember { mutableFloatStateOf(24f) }
     var creditsInput by remember(currentCredits) { mutableStateOf(currentCredits.toString()) }
     var creditsStatus by remember { mutableStateOf<String?>(null) }
+    val selectedInstalled = selectedTestTrack.isDataInstalled(loadedPackMapIds)
 
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -542,9 +547,9 @@ internal fun SettingsDevTab(
 
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(TarmacBorder))
 
-                Text("SUPERSPEEDWAY TESTBED", style = MaterialTheme.typography.labelSmall, color = AmberGold)
+                Text("TEST TRACK SELECTOR", style = MaterialTheme.typography.labelSmall, color = AmberGold)
                 Text(
-                    text = "Huge NASCAR-style oval (~2.1 km, 28m wide) with no lap limit or finish condition for physics testing.",
+                    text = "Launch the built-in Sandbox Oval, Highland, or any installed DLC reference map.",
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateMuted
                 )
@@ -555,24 +560,90 @@ internal fun SettingsDevTab(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    TrackBiome.entries.forEach { biome ->
+                    val orderedTracks = remember {
+                        listOf(com.example.game.model.TrackId.SANDBOX_OVAL) +
+                            com.example.game.model.TrackId.careerTracks
+                    }
+                    orderedTracks.forEach { tid ->
+                        val installed = tid.isDataInstalled(loadedPackMapIds)
+                        val label = when {
+                            tid.isSandbox -> "Sandbox Oval"
+                            installed -> tid.displayName
+                            else -> "${tid.displayName} (DLC)"
+                        }
                         SettingOptionChip(
-                            label = biome.displayName,
-                            selected = sandboxBiome == biome,
+                            label = label,
+                            selected = selectedTestTrack == tid,
                             enabled = true,
-                            onClick = { sandboxBiome = biome },
-                            testTag = "dev_sandbox_biome_${biome.name.lowercase()}"
+                            onClick = { selectedTestTrack = tid },
+                            testTag = "dev_test_track_${tid.slug}"
                         )
                     }
                 }
 
-                TarmacPrimaryButton(
-                    text = "Launch Testbed",
-                    onClick = { onStartSandbox(sandboxBiome) },
-                    icon = Icons.Default.PlayArrow,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "dev_launch_sandbox_button"
-                )
+                if (selectedTestTrack.isSandbox) {
+                    Text("SANDBOX BIOME", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TrackBiome.entries.forEach { biome ->
+                            SettingOptionChip(
+                                label = biome.displayName,
+                                selected = sandboxBiome == biome,
+                                enabled = true,
+                                onClick = { sandboxBiome = biome },
+                                testTag = "dev_sandbox_biome_${biome.name.lowercase()}"
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("MAX SLOPE", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                        Text("${slopePct.toInt()}%", style = MaterialTheme.typography.labelMedium, color = AmberGold)
+                    }
+                    Slider(
+                        value = slopePct,
+                        onValueChange = { slopePct = it },
+                        valueRange = 5f..40f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dev_slope_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = AmberGold,
+                            activeTrackColor = AmberGold,
+                            inactiveTrackColor = TarmacSurfaceHigh
+                        )
+                    )
+                }
+
+                if (selectedInstalled) {
+                    TarmacPrimaryButton(
+                        text = if (selectedTestTrack.isSandbox) "Launch Testbed" else "Launch ${selectedTestTrack.displayName}",
+                        onClick = {
+                            onStartDevTestTrack(
+                                selectedTestTrack,
+                                if (selectedTestTrack.isSandbox) sandboxBiome else selectedTestTrack.defaultBiome,
+                                slopePct
+                            )
+                        },
+                        icon = Icons.Default.PlayArrow,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "dev_launch_sandbox_button"
+                    )
+                } else {
+                    TarmacSecondaryButton(
+                        text = "Download ${selectedTestTrack.displayName} DLC",
+                        onClick = onOpenMapsDlc,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "dev_download_map_dlc_button"
+                    )
+                }
 
                 Spacer(Modifier.height(4.dp))
 

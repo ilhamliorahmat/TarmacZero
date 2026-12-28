@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "murrika_marro",
+      "style": "muscle",
+      "lengthM": 4.52,
+      "widthM": 1.96,
+      "chassisHeightM": 0.44,
+      "groundClearanceM": 0.21,
+      "cabinHeightM": 0.38,
+      "cabinLengthRatio": 0.35,
+      "cabinOffsetZRatio": -0.11,
+      "hoodLengthRatio": 0.40,
+      "wheelRadiusM": 0.34,
+      "wheelWidthM": 0.25,
+      "wheelbaseRatio": 0.60,
+      "hasRearWing": true,
+      "hasRoofRack": false,
+      "hasBullBar": false,
+      "hasLightBar": false
+    }
+  ]
+}

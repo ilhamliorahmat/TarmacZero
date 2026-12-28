@@ -109,9 +109,19 @@ class WeatherEffectRenderer {
 
         when (weather) {
             TrackWeather.LIGHT_RAIN -> {
-                vertexCount = fillRainLines(camX, camY, camZ, timeSec)
+                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 140, fallSpeed = 28f, windX = -3.8f, lineLen = 1.15f)
                 drawMode = GLES30.GL_LINES
                 r = 0.78f; g = 0.87f; b = 0.96f; a = 0.44f
+            }
+            TrackWeather.MONSOON -> {
+                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 160, fallSpeed = 36f, windX = -7.5f, lineLen = 1.55f)
+                drawMode = GLES30.GL_LINES
+                r = 0.72f; g = 0.85f; b = 0.92f; a = 0.56f
+            }
+            TrackWeather.NIGHT_RAIN -> {
+                vertexCount = fillRainLines(camX, camY, camZ, timeSec, count = 155, fallSpeed = 31f, windX = -4.2f, lineLen = 1.35f)
+                drawMode = GLES30.GL_LINES
+                r = 0.74f; g = 0.84f; b = 0.98f; a = 0.46f
             }
             TrackWeather.SNOWFALL -> {
                 vertexCount = fillSnowQuads(camX, camY, camZ, timeSec)
@@ -119,14 +129,29 @@ class WeatherEffectRenderer {
                 r = 0.94f; g = 0.97f; b = 1.00f; a = 0.78f
             }
             TrackWeather.DUST_WIND -> {
-                vertexCount = fillDustStreaks(camX, camY, camZ, timeSec)
+                vertexCount = fillDustStreaks(camX, camY, camZ, timeSec, count = 95, speedScale = 1.0f)
                 drawMode = GLES30.GL_LINES
                 r = 0.90f; g = 0.74f; b = 0.52f; a = 0.36f
+            }
+            TrackWeather.SANDSTORM -> {
+                vertexCount = fillDustStreaks(camX, camY, camZ, timeSec, count = 150, speedScale = 1.65f)
+                drawMode = GLES30.GL_LINES
+                r = 0.86f; g = 0.67f; b = 0.38f; a = 0.48f
             }
             TrackWeather.MIST -> {
                 vertexCount = fillMistWisps(camX, camY, camZ, timeSec)
                 drawMode = GLES30.GL_TRIANGLES
-                r = 0.80f; g = 0.82f; b = 0.90f; a = 0.14f
+                r = 0.80f; g = 0.84f; b = 0.90f; a = 0.14f
+            }
+            TrackWeather.SEA_SPRAY -> {
+                vertexCount = fillMistWisps(camX, camY, camZ, timeSec)
+                drawMode = GLES30.GL_TRIANGLES
+                r = 0.82f; g = 0.94f; b = 0.98f; a = 0.12f
+            }
+            TrackWeather.HARBOR_HAZE -> {
+                vertexCount = fillMistWisps(camX, camY, camZ, timeSec)
+                drawMode = GLES30.GL_TRIANGLES
+                r = 0.92f; g = 0.80f; b = 0.66f; a = 0.12f
             }
             TrackWeather.CLEAR -> return
         }
@@ -166,14 +191,21 @@ class WeatherEffectRenderer {
         return base + v
     }
 
-    private fun fillRainLines(camX: Float, camY: Float, camZ: Float, timeSec: Float): Int {
-        val count = 160
+    private fun fillRainLines(
+        camX: Float,
+        camY: Float,
+        camZ: Float,
+        timeSec: Float,
+        count: Int = 140,
+        fallSpeed: Float = 28f,
+        windX: Float = -3.8f,
+        lineLen: Float = 1.15f
+    ): Int {
+        val safeCount = count.coerceIn(1, MAX_PARTICLES)
         val spanXZ = 46f
         val spanY = 22f
-        val fallSpeed = 28f
-        val windX = -3.8f
         var idx = 0
-        for (i in 0 until count) {
+        for (i in 0 until safeCount) {
             val sx = seeds[i * 3] * spanXZ
             val sy = seeds[i * 3 + 1] * spanY
             val sz = seeds[i * 3 + 2] * spanXZ
@@ -183,11 +215,11 @@ class WeatherEffectRenderer {
             vertexData[idx++] = x
             vertexData[idx++] = y
             vertexData[idx++] = z
-            vertexData[idx++] = x - 0.16f
-            vertexData[idx++] = y + 1.15f
+            vertexData[idx++] = x + windX * 0.045f
+            vertexData[idx++] = y + lineLen
             vertexData[idx++] = z + 0.06f
         }
-        return count * 2
+        return safeCount * 2
     }
 
     private fun fillSnowQuads(camX: Float, camY: Float, camZ: Float, timeSec: Float): Int {
@@ -216,19 +248,26 @@ class WeatherEffectRenderer {
         return count * 6
     }
 
-    private fun fillDustStreaks(camX: Float, camY: Float, camZ: Float, timeSec: Float): Int {
-        val count = 95
+    private fun fillDustStreaks(
+        camX: Float,
+        camY: Float,
+        camZ: Float,
+        timeSec: Float,
+        count: Int = 95,
+        speedScale: Float = 1.0f
+    ): Int {
+        val safeCount = count.coerceIn(1, MAX_PARTICLES)
         val spanXZ = 56f
         val spanY = 12f
         var idx = 0
-        for (i in 0 until count) {
+        for (i in 0 until safeCount) {
             val sx = seeds[i * 3] * spanXZ
             val sy = seeds[i * 3 + 1] * spanY
             val sz = seeds[i * 3 + 2] * spanXZ
-            val x = wrap(camX, sx + timeSec * (11.5f + (i % 5) * 1.8f), spanXZ)
+            val x = wrap(camX, sx + timeSec * (11.5f + (i % 5) * 1.8f) * speedScale, spanXZ)
             val y = wrap(camY - 0.8f, sy + sin(timeSec * 0.9f + i) * 0.6f, spanY)
-            val z = wrap(camZ, sz + timeSec * 4.2f, spanXZ)
-            val len = 1.6f + (i % 4) * 0.45f
+            val z = wrap(camZ, sz + timeSec * 4.2f * speedScale, spanXZ)
+            val len = (1.6f + (i % 4) * 0.45f) * speedScale.coerceAtLeast(0.8f)
             vertexData[idx++] = x
             vertexData[idx++] = y
             vertexData[idx++] = z
@@ -236,7 +275,7 @@ class WeatherEffectRenderer {
             vertexData[idx++] = y + 0.08f
             vertexData[idx++] = z + len * 0.36f
         }
-        return count * 2
+        return safeCount * 2
     }
 
     private fun fillMistWisps(camX: Float, camY: Float, camZ: Float, timeSec: Float): Int {

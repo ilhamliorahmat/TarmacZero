@@ -4,9 +4,7 @@ import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.opengl.GLUtils
 import com.example.game.assets.AssetSlot
-import com.example.game.assets.CpuMeshData
 import com.example.game.assets.LoadedAssetSnapshot
-import com.example.game.model.CarWheelAnchor
 import com.example.game.model.TrackBiome
 import com.example.game.track.TrackDefinition
 import com.example.game.track.Vec3
@@ -127,81 +125,25 @@ class GlTexture2D private constructor(val textureId: Int) {
     }
 }
 
-class GpuImportedMesh(
-    val mesh: GlMesh,
-    val texture: GlTexture2D?,
-    val roughness: Float,
-    val metallic: Float
-) {
-    fun release() {
-        mesh.release()
-        texture?.release()
-    }
-}
-
 class ImportedAssetGpuSet(
     val revision: Int,
-    val meshes: Map<AssetSlot, GpuImportedMesh>,
-    val textures: Map<AssetSlot, GlTexture2D>,
-    val carMeshesById: Map<String, GpuImportedMesh> = emptyMap(),
-    val wheelMeshesById: Map<String, GpuImportedMesh> = emptyMap(),
-    val wheelAnchorsById: Map<String, List<CarWheelAnchor>> = emptyMap()
+    val textures: Map<AssetSlot, GlTexture2D>
 ) {
     fun release() {
-        meshes.values.forEach { it.release() }
         textures.values.forEach { it.release() }
-        carMeshesById.values.forEach { it.release() }
-        wheelMeshesById.values.forEach { it.release() }
     }
 
     companion object {
         fun upload(snapshot: LoadedAssetSnapshot): ImportedAssetGpuSet {
-            val gpuMeshes = LinkedHashMap<AssetSlot, GpuImportedMesh>()
-            for ((slot, cpu) in snapshot.meshes) {
-                if (cpu.vertexCount <= 0) continue
-                val tex = cpu.baseColorPngOrJpg?.let { GlTexture2D.fromEncodedBytes(it, repeat = false) }
-                gpuMeshes[slot] = GpuImportedMesh(
-                    mesh = GlMesh(cpu.vertices),
-                    texture = tex,
-                    roughness = cpu.roughness,
-                    metallic = cpu.metallic
-                )
-            }
             val gpuTextures = LinkedHashMap<AssetSlot, GlTexture2D>()
             for ((slot, bytes) in snapshot.textures) {
                 GlTexture2D.fromEncodedBytes(bytes, repeat = true)?.let {
                     gpuTextures[slot] = it
                 }
             }
-            val gpuCars = LinkedHashMap<String, GpuImportedMesh>()
-            for ((carId, cpu) in snapshot.carMeshesById) {
-                if (cpu.vertexCount <= 0) continue
-                val tex = cpu.baseColorPngOrJpg?.let { GlTexture2D.fromEncodedBytes(it, repeat = false) }
-                gpuCars[carId] = GpuImportedMesh(
-                    mesh = GlMesh(cpu.vertices),
-                    texture = tex,
-                    roughness = cpu.roughness,
-                    metallic = cpu.metallic
-                )
-            }
-            val gpuWheels = LinkedHashMap<String, GpuImportedMesh>()
-            for ((carId, cpu) in snapshot.wheelMeshesById) {
-                if (cpu.vertexCount <= 0) continue
-                val tex = cpu.baseColorPngOrJpg?.let { GlTexture2D.fromEncodedBytes(it, repeat = false) }
-                gpuWheels[carId] = GpuImportedMesh(
-                    mesh = GlMesh(cpu.vertices),
-                    texture = tex,
-                    roughness = cpu.roughness,
-                    metallic = cpu.metallic
-                )
-            }
             return ImportedAssetGpuSet(
                 revision = snapshot.revision,
-                meshes = gpuMeshes,
-                textures = gpuTextures,
-                carMeshesById = gpuCars,
-                wheelMeshesById = gpuWheels,
-                wheelAnchorsById = snapshot.wheelAnchorsById
+                textures = gpuTextures
             )
         }
     }
@@ -345,6 +287,44 @@ class MeshBuilder(initialCapacityFloats: Int = 4096) {
                 Vec3(-hx, ry0, rz0),
                 tireR, tireG, tireB
             )
+        }
+    }
+
+    fun addCylinderX(
+        cx: Float,
+        cy: Float,
+        cz: Float,
+        radius: Float,
+        width: Float,
+        segments: Int,
+        r: Float,
+        g: Float,
+        b: Float
+    ) {
+        val hx = width * 0.5f
+        for (i in 0 until segments) {
+            val a0 = (i.toFloat() / segments) * (2f * PI.toFloat())
+            val a1 = ((i + 1).toFloat() / segments) * (2f * PI.toFloat())
+            val y0 = cy + sin(a0) * radius
+            val z0 = cz + cos(a0) * radius
+            val y1 = cy + sin(a1) * radius
+            val z1 = cz + cos(a1) * radius
+            val shade = if (i % 2 == 0) 1.0f else 0.88f
+            val cr = r * shade
+            val cg = g * shade
+            val cb = b * shade
+            // Outer band
+            addQuad(
+                Vec3(cx - hx, y0, z0),
+                Vec3(cx + hx, y0, z0),
+                Vec3(cx + hx, y1, z1),
+                Vec3(cx - hx, y1, z1),
+                cr, cg, cb
+            )
+            // +X cap
+            addTriangle(Vec3(cx + hx, cy, cz), Vec3(cx + hx, y1, z1), Vec3(cx + hx, y0, z0), cr, cg, cb)
+            // -X cap
+            addTriangle(Vec3(cx - hx, cy, cz), Vec3(cx - hx, y0, z0), Vec3(cx - hx, y1, z1), cr, cg, cb)
         }
     }
 
@@ -599,11 +579,11 @@ object ProceduralGeometryFactory {
         val upAxis = Vec3(0f, 1f, 0f)
 
         val propClearance = rw + curbW + 3.2f
-        val isCanyon = biome == TrackBiome.CANYON
-        val isAlpine = biome == TrackBiome.ALPINE
-        val isTwilight = biome == TrackBiome.TWILIGHT
-        val isGlacier = biome == TrackBiome.GLACIER
-        val isCoastal = biome == TrackBiome.COASTAL
+        val isArid = biome == TrackBiome.MESA || biome == TrackBiome.DESERT
+        val isForest = biome == TrackBiome.HIGHLAND || biome == TrackBiome.JUNGLE
+        val isNightCity = biome == TrackBiome.JAKARTA
+        val isTundra = biome == TrackBiome.TUNDRA
+        val isCoastal = biome == TrackBiome.BEACH || biome == TrackBiome.HARBOR
         val isEndurance = track.trackId.isEndurance
         val halfSpanX = (track.maxX - track.minX) * 0.5f
         val halfSpanZ = (track.maxZ - track.minZ) * 0.5f
@@ -611,9 +591,9 @@ object ProceduralGeometryFactory {
         val isLargeLoop = halfSpan > 450f
 
         val segsPerChunk = if (isEndurance) 24 else 28
-        val treeStep = if (isEndurance) maxOf(10, n / 150) else 8
-        val rockStep = if (isEndurance) maxOf(18, n / 90) else 15
-        val pylonStep = if (isEndurance) maxOf(22, n / 72) else if (isTwilight) 12 else 18
+        val treeStep = if (isEndurance) maxOf(18, n / 64) else 8
+        val rockStep = if (isEndurance) maxOf(28, n / 42) else 15
+        val pylonStep = if (isEndurance) maxOf(24, n / 64) else if (isNightCity) 12 else 18
 
         val mainChunks = mutableListOf<TrackChunk>()
         val roadChunks = mutableListOf<TrackChunk>()
@@ -648,6 +628,7 @@ object ProceduralGeometryFactory {
         for (i in 0 until n) {
             val s0 = track.sampleAt(i)
             val s1 = track.sampleAt(i + 1)
+            if (s0.inGap || s1.inGap) continue
             val surf = s0.surface
 
             val p0L = s0.position - s0.right * rw
@@ -735,57 +716,62 @@ object ProceduralGeometryFactory {
             val curbG = rawCurb.g * (1f - cbBlend) + surf.roadA.g * cbBlend
             val curbB = rawCurb.b * (1f - cbBlend) + surf.roadA.b * cbBlend
 
+            // Omit curbs, guardrails & embankments cleanly at shortcut mouths
             val cl0Out = s0.position - s0.right * (rw + curbW) - Vec3(0f, 0.03f, 0f)
             val cl1Out = s1.position - s1.right * (rw + curbW) - Vec3(0f, 0.03f, 0f)
             val cr0Out = s0.position + s0.right * (rw + curbW) - Vec3(0f, 0.03f, 0f)
             val cr1Out = s1.position + s1.right * (rw + curbW) - Vec3(0f, 0.03f, 0f)
-            chunkMb.addQuad(cl0Out, p0L, p1L, cl1Out, curbR, curbG, curbB)
-            chunkMb.addQuad(p0R, cr0Out, cr1Out, p1R, curbR, curbG, curbB)
+            if (!s0.nearShortcutMouth && !s1.nearShortcutMouth) {
+                chunkMb.addQuad(cl0Out, p0L, p1L, cl1Out, curbR, curbG, curbB)
+                chunkMb.addQuad(p0R, cr0Out, cr1Out, p1R, curbR, curbG, curbB)
 
-            // Solid double-sided guardrails with top cap
-            val railBand = i % 4 < 2
-            val railR = if (isCorner && railBand) biome.cornerCurbA.r else if (railBand) 0.84f else 0.68f
-            val railG = if (isCorner && railBand) biome.cornerCurbA.g else if (railBand) 0.86f else 0.71f
-            val railB = if (isCorner && railBand) biome.cornerCurbA.b else if (railBand) 0.89f else 0.75f
-            val capR = 0.24f
-            val capG = 0.27f
-            val capB = 0.31f
+                // Solid double-sided guardrails with top cap
+                val railBand = i % 4 < 2
+                val railR = if (isCorner && railBand) biome.cornerCurbA.r else if (railBand) 0.84f else 0.68f
+                val railG = if (isCorner && railBand) biome.cornerCurbA.g else if (railBand) 0.86f else 0.71f
+                val railB = if (isCorner && railBand) biome.cornerCurbA.b else if (railBand) 0.89f else 0.75f
+                val capR = 0.24f
+                val capG = 0.27f
+                val capB = 0.31f
 
-            // Left barrier (-right)
-            val lIn0 = s0.position - s0.right * railOffset
-            val lIn1 = s1.position - s1.right * railOffset
-            val lOut0 = s0.position - s0.right * (railOffset + railThickness)
-            val lOut1 = s1.position - s1.right * (railOffset + railThickness)
-            chunkMb.addQuad(lIn0, lIn1, lIn1 + upH, lIn0 + upH, railR, railG, railB)
-            chunkMb.addQuad(lOut1, lOut0, lOut0 + upH, lOut1 + upH, railR * 0.82f, railG * 0.82f, railB * 0.82f)
-            chunkMb.addQuad(lOut0 + upH, lIn0 + upH, lIn1 + upH, lOut1 + upH, capR, capG, capB)
+                // Left barrier (-right)
+                val lIn0 = s0.position - s0.right * railOffset
+                val lIn1 = s1.position - s1.right * railOffset
+                val lOut0 = s0.position - s0.right * (railOffset + railThickness)
+                val lOut1 = s1.position - s1.right * (railOffset + railThickness)
+                chunkMb.addQuad(lIn0, lIn1, lIn1 + upH, lIn0 + upH, railR, railG, railB)
+                chunkMb.addQuad(lOut1, lOut0, lOut0 + upH, lOut1 + upH, railR * 0.82f, railG * 0.82f, railB * 0.82f)
+                chunkMb.addQuad(lOut0 + upH, lIn0 + upH, lIn1 + upH, lOut1 + upH, capR, capG, capB)
 
-            // Right barrier (+right)
-            val rIn0 = s0.position + s0.right * railOffset
-            val rIn1 = s1.position + s1.right * railOffset
-            val rOut0 = s0.position + s0.right * (railOffset + railThickness)
-            val rOut1 = s1.position + s1.right * (railOffset + railThickness)
-            chunkMb.addQuad(rIn1, rIn0, rIn0 + upH, rIn1 + upH, railR, railG, railB)
-            chunkMb.addQuad(rOut0, rOut1, rOut1 + upH, rOut0 + upH, railR * 0.82f, railG * 0.82f, railB * 0.82f)
-            chunkMb.addQuad(rIn0 + upH, rOut0 + upH, rOut1 + upH, rIn1 + upH, capR, capG, capB)
+                // Right barrier (+right)
+                val rIn0 = s0.position + s0.right * railOffset
+                val rIn1 = s1.position + s1.right * railOffset
+                val rOut0 = s0.position + s0.right * (railOffset + railThickness)
+                val rOut1 = s1.position + s1.right * (railOffset + railThickness)
+                chunkMb.addQuad(rIn1, rIn0, rIn0 + upH, rIn1 + upH, railR, railG, railB)
+                chunkMb.addQuad(rOut0, rOut1, rOut1 + upH, rOut0 + upH, railR * 0.82f, railG * 0.82f, railB * 0.82f)
+                chunkMb.addQuad(rIn0 + upH, rOut0 + upH, rOut1 + upH, rIn1 + upH, capR, capG, capB)
 
-            // Guardrail vertical support posts
-            if (i % 3 == 0) {
-                val postMidOffset = railOffset + railThickness * 0.65f
-                val pl = s0.position - s0.right * postMidOffset + Vec3(0f, railHeight * 0.48f, 0f)
-                val pr = s0.position + s0.right * postMidOffset + Vec3(0f, railHeight * 0.48f, 0f)
-                chunkMb.addOrientedBox(pl, s0.forward, 0.22f, railHeight + 0.14f, 0.22f, 0.22f, 0.25f, 0.29f)
-                chunkMb.addOrientedBox(pr, s0.forward, 0.22f, railHeight + 0.14f, 0.22f, 0.22f, 0.25f, 0.29f)
+                // Guardrail vertical support posts
+                if (i % 3 == 0) {
+                    val postMidOffset = railOffset + railThickness * 0.65f
+                    val pl = s0.position - s0.right * postMidOffset + Vec3(0f, railHeight * 0.48f, 0f)
+                    val pr = s0.position + s0.right * postMidOffset + Vec3(0f, railHeight * 0.48f, 0f)
+                    chunkMb.addOrientedBox(pl, s0.forward, 0.22f, railHeight + 0.14f, 0.22f, 0.22f, 0.25f, 0.29f)
+                    chunkMb.addOrientedBox(pr, s0.forward, 0.22f, railHeight + 0.14f, 0.22f, 0.22f, 0.25f, 0.29f)
+                }
             }
 
-            // Compact collision-safe embankment shoulder
-            val sh = if ((i / 3) % 2 == 0) biome.shoulderA else biome.shoulderB
-            val skL0 = s0.position - s0.right * shoulderW - Vec3(0f, 2.8f, 0f)
-            val skL1 = s1.position - s1.right * shoulderW - Vec3(0f, 2.8f, 0f)
-            val skR0 = s0.position + s0.right * shoulderW - Vec3(0f, 2.8f, 0f)
-            val skR1 = s1.position + s1.right * shoulderW - Vec3(0f, 2.8f, 0f)
-            chunkMb.addQuad(skL0, cl0Out, cl1Out, skL1, sh.r, sh.g, sh.b)
-            chunkMb.addQuad(cr0Out, skR0, skR1, cr1Out, sh.r, sh.g, sh.b)
+            // Compact collision-safe embankment shoulder (skipped for flat port quays / sandbox)
+            if (!track.recipe.skipEmbankments) {
+                val sh = if ((i / 3) % 2 == 0) biome.shoulderA else biome.shoulderB
+                val skL0 = s0.position - s0.right * shoulderW - Vec3(0f, 2.8f, 0f)
+                val skL1 = s1.position - s1.right * shoulderW - Vec3(0f, 2.8f, 0f)
+                val skR0 = s0.position + s0.right * shoulderW - Vec3(0f, 2.8f, 0f)
+                val skR1 = s1.position + s1.right * shoulderW - Vec3(0f, 2.8f, 0f)
+                chunkMb.addQuad(skL0, cl0Out, cl1Out, skL1, sh.r, sh.g, sh.b)
+                chunkMb.addQuad(cr0Out, skR0, skR1, cr1Out, sh.r, sh.g, sh.b)
+            }
 
             // Corner chevron warning boards on the outer edge of sharp turns
             if (s0.curvature > 0.02f && i % 4 == 2 && i > 8 && i < n - 8) {
@@ -834,12 +820,12 @@ object ProceduralGeometryFactory {
                 val pos = s0.position + s0.right * (side * dist) - Vec3(0f, 0.85f, 0f)
                 if (isEndurance || hasRoadClearance(pos, i, propClearance, track)) {
                     val yaw = ((i * 53) % 360).toFloat()
-                    if ((isCanyon || isGlacier) && (i / treeStep) % 3 != 0) {
-                        propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, yaw, if (isGlacier) 1.25f else 1.0f))
+                    if ((isArid || isTundra) && (i / treeStep) % 3 != 0) {
+                        propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, pos.y, pos.z, yaw, if (isTundra) 1.25f else 1.0f))
                     } else {
                         val scale = when {
-                            isAlpine || isGlacier -> 1.18f
-                            isCanyon -> 0.72f
+                            isForest || isTundra -> 1.18f
+                            isArid -> 0.72f
                             isCoastal -> 1.05f
                             else -> 1.0f
                         }
@@ -910,17 +896,19 @@ object ProceduralGeometryFactory {
             }
         }
         flushChunk()
+        WorldLandmarkBuilder.emitWorldFeatures(track, biome, mainChunks)
 
         val cx = if (isLargeLoop) 0f else (track.minX + track.maxX) * 0.5f
         val cz = if (isLargeLoop) 0f else (track.minZ + track.maxZ) * 0.5f
-        val floorHalf = if (isLargeLoop) 920f else maxOf(620f, halfSpan * 2.4f)
+        val floorHalf = if (isLargeLoop) 1050f else maxOf(620f, halfSpan * 2.4f)
+        val groundY = if (track.recipe.hasHills) -4.2f else track.recipe.elevation.baseOffset - 0.8f
         val g = biome.ground
         val uvRepeat = floorHalf / 14f
         groundMb.addQuadUv(
-            Vec3(cx - floorHalf, -4.2f, cz - floorHalf),
-            Vec3(cx - floorHalf, -4.2f, cz + floorHalf),
-            Vec3(cx + floorHalf, -4.2f, cz + floorHalf),
-            Vec3(cx + floorHalf, -4.2f, cz - floorHalf),
+            Vec3(cx - floorHalf, groundY, cz - floorHalf),
+            Vec3(cx - floorHalf, groundY, cz + floorHalf),
+            Vec3(cx + floorHalf, groundY, cz + floorHalf),
+            Vec3(cx + floorHalf, groundY, cz - floorHalf),
             0f, 0f,
             0f, uvRepeat,
             uvRepeat, uvRepeat,
@@ -940,12 +928,15 @@ object ProceduralGeometryFactory {
             val aMid = (a0 + a1) * 0.5f
             val rPeak = baseRadius + ((i * 19) % 5) * 9f
             val peakH = when (biome) {
-                TrackBiome.ALPINE -> 46f + ((i * 13) % 4) * 14f
-                TrackBiome.GLACIER -> 52f + ((i * 13) % 4) * 16f
-                TrackBiome.CANYON -> 34f + ((i * 11) % 3) * 12f
-                TrackBiome.TWILIGHT -> 38f + ((i * 17) % 4) * 11f
-                TrackBiome.COASTAL -> 28f + ((i * 9) % 4) * 9f
-                TrackBiome.SUNLIT -> 24f + ((i * 7) % 4) * 8f
+                TrackBiome.HIGHLAND -> 48f + ((i * 13) % 4) * 14f
+                TrackBiome.TUNDRA -> 54f + ((i * 13) % 4) * 16f
+                TrackBiome.MESA -> 36f + ((i * 11) % 3) * 14f
+                TrackBiome.DESERT -> 28f + ((i * 9) % 4) * 10f
+                TrackBiome.JUNGLE -> 44f + ((i * 13) % 4) * 12f
+                TrackBiome.JAKARTA -> 42f + ((i * 17) % 4) * 18f
+                TrackBiome.SURABAYA -> 34f + ((i * 11) % 4) * 12f
+                TrackBiome.HARBOR -> 26f + ((i * 9) % 4) * 10f
+                TrackBiome.BEACH -> 26f + ((i * 9) % 4) * 9f
             }
             val p0 = Vec3(cx + sin(a0) * baseRadius, baseY, cz + cos(a0) * baseRadius)
             val p1 = Vec3(cx + sin(a1) * baseRadius, baseY, cz + cos(a1) * baseRadius)
@@ -961,9 +952,9 @@ object ProceduralGeometryFactory {
         }
 
         val treeMb = MeshBuilder(1024)
-        val trunkR = if (isCanyon) 0.44f else 0.34f
-        val trunkG = if (isCanyon) 0.31f else 0.23f
-        val trunkB = if (isCanyon) 0.20f else 0.16f
+        val trunkR = if (isArid) 0.44f else 0.34f
+        val trunkG = if (isArid) 0.31f else 0.23f
+        val trunkB = if (isArid) 0.20f else 0.16f
         treeMb.addBox(0f, 1.0f, 0f, 0.52f, 2.0f, 0.52f, trunkR, trunkG, trunkB)
         treeMb.addCone(0f, 1.8f, 0f, 2.05f, 4.1f, 6, biome.foliageA.r, biome.foliageA.g, biome.foliageA.b)
         treeMb.addCone(0f, 3.55f, 0f, 1.42f, 3.1f, 6, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b)

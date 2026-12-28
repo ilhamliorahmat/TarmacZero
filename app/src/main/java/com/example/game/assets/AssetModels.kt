@@ -1,11 +1,10 @@
 package com.example.game.assets
 
-import com.example.game.model.CarWheelAnchor
-import com.example.game.physics.CarSkinHull
+import com.example.game.model.ProceduralCarBlueprint
+import com.example.game.model.TrackRecipe
+import java.util.Locale
 
 enum class AssetSlot(val key: String) {
-    CAR_SKIN("car_skin"),
-    WHEEL("wheel"),
     TREE("tree"),
     ROCK("rock"),
     PYLON("pylon"),
@@ -24,6 +23,21 @@ enum class AudioCue(val key: String) {
     UI_CLICK("ui_click")
 }
 
+enum class AssetPackCategory(val key: String, val label: String) {
+    CARS("cars", "Cars"),
+    MAPS("maps", "Maps"),
+    TEXTURES("textures", "Textures"),
+    AUDIO("audio", "Audio"),
+    DATA("data", "Data");
+
+    companion object {
+        fun fromKey(raw: String?): AssetPackCategory {
+            val clean = raw?.trim()?.lowercase(Locale.US) ?: return DATA
+            return entries.firstOrNull { it.key == clean } ?: DATA
+        }
+    }
+}
+
 data class AssetPackPart(
     val filename: String,
     val url: String,
@@ -36,6 +50,8 @@ data class AssetPackManifestEntry(
     val name: String,
     val version: String,
     val description: String,
+    val category: AssetPackCategory = AssetPackCategory.DATA,
+    val minAppVersion: String = "",
     val parts: List<AssetPackPart>
 ) {
     val totalSizeBytes: Long get() = parts.sumOf { it.sizeBytes.coerceAtLeast(0L) }
@@ -56,8 +72,27 @@ data class InstalledAssetPack(
     val signature: String,
     val sizeBytes: Long,
     val enabled: Boolean,
-    val slotsFound: List<String>
+    val slotsFound: List<String>,
+    val category: AssetPackCategory = AssetPackCategory.DATA
 )
+
+data class RemotePackCatalogEntry(
+    val entry: AssetPackManifestEntry,
+    val originBaseUrls: List<String>,
+    val compatible: Boolean,
+    val installedVersion: String?,
+    val installed: Boolean,
+    val updateAvailable: Boolean
+)
+
+data class AssetCatalogSnapshot(
+    val sourceLabel: String,
+    val entries: List<RemotePackCatalogEntry>,
+    val allOriginBaseUrls: List<String> = emptyList(),
+    val updatedAt: String = ""
+) {
+    val hasUpdates: Boolean get() = entries.any { it.compatible && it.updateAvailable }
+}
 
 data class AssetSettings(
     val primaryManifestUrl: String = "",
@@ -73,42 +108,26 @@ data class AudioSettings(
 
 sealed class AssetSyncState {
     data object Idle : AssetSyncState()
-    data class Busy(val message: String) : AssetSyncState()
+    data class Busy(
+        val message: String,
+        val progress: Float? = null,
+        val activePackId: String? = null
+    ) : AssetSyncState()
     data class Success(val message: String) : AssetSyncState()
     data class Error(val message: String) : AssetSyncState()
 }
 
-/**
- * Pure CPU-side mesh payload parsed off the GL thread (12 floats/vertex: pos3, nrm3, uv2, col4).
- */
-class CpuMeshData(
-    val vertices: FloatArray,
-    val baseColorPngOrJpg: ByteArray? = null,
-    val baseColorFactorR: Float = 1f,
-    val baseColorFactorG: Float = 1f,
-    val baseColorFactorB: Float = 1f,
-    val roughness: Float = 0.55f,
-    val metallic: Float = 0.08f
-) {
-    val vertexCount: Int get() = vertices.size / FLOATS_PER_VERTEX
-
-    companion object {
-        const val FLOATS_PER_VERTEX = 12
-    }
-}
-
 class LoadedAssetSnapshot(
     val revision: Int,
-    val meshes: Map<AssetSlot, CpuMeshData>,
     val textures: Map<AssetSlot, ByteArray>,
-    val carMeshesById: Map<String, CpuMeshData> = emptyMap(),
-    val wheelMeshesById: Map<String, CpuMeshData> = emptyMap(),
-    val wheelAnchorsById: Map<String, List<CarWheelAnchor>> = emptyMap(),
-    val skinHullsById: Map<String, CarSkinHull> = emptyMap()
+    val carBlueprintsById: Map<String, ProceduralCarBlueprint> = emptyMap(),
+    val mapRecipesById: Map<String, TrackRecipe> = emptyMap()
 ) {
-    val loadedCarIds: Set<String> get() = carMeshesById.keys
+    val loadedCarIds: Set<String> get() = carBlueprintsById.keys
+    val loadedMapIds: Set<String> get() = mapRecipesById.keys
+    val hasMapRecipes: Boolean get() = mapRecipesById.isNotEmpty()
 
     companion object {
-        val EMPTY = LoadedAssetSnapshot(0, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+        val EMPTY = LoadedAssetSnapshot(0, emptyMap(), emptyMap(), emptyMap())
     }
 }

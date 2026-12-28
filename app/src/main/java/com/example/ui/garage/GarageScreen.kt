@@ -80,7 +80,8 @@ fun GarageScreen(
     onSelectColors: (bodyArgb: Int, accentArgb: Int) -> Unit,
     onSetCarTint: (carId: String, tintArgb: Int?) -> Unit,
     onPurchaseUpgrade: (carId: String, CarUpgradeType) -> Unit,
-    onDowngradeUpgrade: (carId: String, CarUpgradeType) -> Unit
+    onDowngradeUpgrade: (carId: String, CarUpgradeType) -> Unit,
+    onOpenCarsDlc: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -96,12 +97,12 @@ fun GarageScreen(
     }
 
     val previewSpec = CarCatalog.getById(previewCarId)
+    val isDataInstalled = previewSpec.isDataInstalled(loadedPackCarIds)
     val isOwned = profile.isCarUnlocked(previewSpec.id)
     val isEquipped = profile.activeCarSpec.id == previewSpec.id
     val upgrades = profile.upgradesFor(previewSpec.id)
     val currentTp = profile.tpFor(previewSpec.id)
     val currentClass = CarCatalog.classForTp(currentTp)
-    val needsPack = !previewSpec.isProceduralStarter && !loadedPackCarIds.contains(previewSpec.id)
     val slantBtn = rememberSlantShape(6.dp)
 
     Box(
@@ -134,20 +135,6 @@ fun GarageScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (needsPack) {
-                    Box(
-                        modifier = Modifier
-                            .background(GlassDark)
-                            .border(1.dp, AmberGold.copy(alpha = 0.7f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "Install Cars pack in Settings -> Assets for 3D model",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AmberGold
-                        )
-                    }
-                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -306,6 +293,22 @@ fun GarageScreen(
                         }
 
                         when {
+                            !isDataInstalled -> {
+                                Button(
+                                    onClick = onOpenCarsDlc,
+                                    shape = slantBtn,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("garage_download_car_dlc_button"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = FlameOrange,
+                                        contentColor = TarmacDeep
+                                    )
+                                ) {
+                                    Text("DOWNLOAD CAR DLC", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
                             isEquipped -> {
                                 Box(
                                     modifier = Modifier

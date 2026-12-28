@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 2,
+  "maps": [
+    {
+      "id": "harbor",
+      "numericId": 2,
+      "displayName": "Harbor",
+      "targetLengthM": 12000,
+      "roadHalfWidth": 6.0,
+      "hasHills": false,
+      "skipEmbankments": true,
+      "seed": 99,
+      "defaultSlopePct": 24,
+      "biome": "harbor",
+      "weather": "fog",
+      "elevation": {
+        "kind": "flat",
+        "baseOffset": 0,
+        "minElev": 0
+      },
+      "rawPts": [
+        [-0.26, -0.52], [-0.48, -0.78], [0.02, -0.90], [0.48, -0.76],
+        [0.26, -0.46], [0.36, -0.05], [0.44, 0.68], [0.24, 0.88],
+        [0.10, 0.14], [-0.06, 0.04], [-0.12, 0.42], [-0.24, 0.68],
+        [-0.08, 0.86], [-0.44, 0.80], [-0.46, 0.22], [-0.38, -0.34]
+      ],
+      "surfaceZones": [
+        { "t0": 0.00, "t1": 0.315, "surface": "concrete" },
+        { "t0": 0.315, "t1": 0.56, "surface": "tarmacadam" },
+        { "t0": 0.56, "t1": 1.00, "surface": "concrete" }
+      ],
+      "shortcuts": [
+        { "tA": 0.02, "tB": 0.12, "surface": "concrete", "label": "QUAY SHORTCUT" },
+        { "tA": 0.54, "tB": 0.72, "surface": "concrete", "label": "YARD CUT" }
+      ],
+      "jump": {
+        "launchStartT": 0.315,
+        "gapStartT": 0.332,
+        "gapEndT": 0.348,
+        "landEndT": 0.365,
+        "launchPeakY": 12.0,
+        "landCatchY": 10.5,
+        "airApexAddY": 8.75,
+        "waterY": -4.5,
+        "channelHalfWidth": 65,
+        "channelPerpHalf": 420,
+        "badge": "SEA JUMP!",
+        "pierColor": "#475569",
+        "pierDepth": 16,
+        "style": "sea_quay"
+      },
+      "props": [
+        { "type": "containers", "count": 90, "minOffset": 28, "maxOffset": 130 },
+        { "type": "port_cranes", "count": 18, "minOffset": 42, "maxOffset": 130 }
+      ]
+    }
+  ]
+}

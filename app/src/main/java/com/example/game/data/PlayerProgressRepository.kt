@@ -26,7 +26,6 @@ import com.example.game.model.ShaderTier
 import com.example.game.model.TouchLayout
 import com.example.game.model.TrackId
 import com.example.game.model.UpgradeLevels
-import com.example.game.model.UpgradeType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -85,10 +84,12 @@ class PlayerProgressRepository(private val context: Context) {
     }
 
     val profileFlow: Flow<PlayerProfile> = context.tarmacDataStore.data.map { prefs ->
-        val unlockedRaw = prefs[Keys.unlockedTracks] ?: setOf(TrackId.SUNLINE_OVAL.id.toString())
-        val unlocked = unlockedRaw.mapNotNull { it.toIntOrNull() }.toMutableSet().apply {
-            add(TrackId.SUNLINE_OVAL.id)
-        }
+        val validIds = TrackId.careerTracks.map { it.id }.toSet()
+        val unlockedRaw = prefs[Keys.unlockedTracks] ?: setOf(TrackId.HIGHLAND.id.toString())
+        val unlocked = unlockedRaw.mapNotNull { it.toIntOrNull() }
+            .filter { it in validIds }
+            .toMutableSet()
+            .apply { add(TrackId.HIGHLAND.id) }
 
         val bestLaps = mutableMapOf<Int, Long>()
         val bestPlaces = mutableMapOf<Int, Int>()
@@ -190,27 +191,6 @@ class PlayerProgressRepository(private val context: Context) {
             prefs[Keys.bodyColor] = bodyArgb
             prefs[Keys.accentColor] = accentArgb
         }
-    }
-
-    suspend fun purchaseUpgrade(type: UpgradeType): Boolean {
-        var success = false
-        context.tarmacDataStore.edit { prefs ->
-            val key = when (type) {
-                UpgradeType.ENGINE -> Keys.engineLevel
-                UpgradeType.TIRES -> Keys.tiresLevel
-                UpgradeType.TURBO -> Keys.turboLevel
-                UpgradeType.BRAKES -> Keys.brakesLevel
-            }
-            val currentLevel = (prefs[key] ?: 1).coerceIn(1, type.maxLevel)
-            val cost = type.costForNextLevel(currentLevel)
-            val credits = prefs[Keys.credits] ?: 350
-            if (currentLevel < type.maxLevel && credits >= cost) {
-                prefs[key] = currentLevel + 1
-                prefs[Keys.credits] = credits - cost
-                success = true
-            }
-        }
-        return success
     }
 
     suspend fun purchaseCar(carId: String): Boolean {
@@ -320,7 +300,7 @@ class PlayerProgressRepository(private val context: Context) {
         if (trackId.isSandbox) return false
         var success = false
         context.tarmacDataStore.edit { prefs ->
-            val unlocked = (prefs[Keys.unlockedTracks] ?: setOf(TrackId.SUNLINE_OVAL.id.toString())).toMutableSet()
+            val unlocked = (prefs[Keys.unlockedTracks] ?: setOf(TrackId.HIGHLAND.id.toString())).toMutableSet()
             if (unlocked.contains(trackId.id.toString()) || trackId.unlockCost == 0) {
                 success = true
                 return@edit

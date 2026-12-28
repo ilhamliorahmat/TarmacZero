@@ -1,0 +1,8 @@
+{
+  "packId": "map_tundra",
+  "name": "Tundra",
+  "version": "2.0.0",
+  "category": "maps",
+  "minAppVersion": "0.2.3.0",
+  "description": "12 km glacial pass in snowfall with glare-ice cuts and Crevasse Jump."
+}

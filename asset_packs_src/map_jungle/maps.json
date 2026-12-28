@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 2,
+  "maps": [
+    {
+      "id": "jungle",
+      "numericId": 4,
+      "displayName": "Jungle",
+      "targetLengthM": 12000,
+      "roadHalfWidth": 6.0,
+      "hasHills": true,
+      "skipEmbankments": false,
+      "seed": 404,
+      "defaultSlopePct": 24,
+      "biome": "jungle",
+      "weather": "monsoon",
+      "elevation": {
+        "kind": "jungle",
+        "baseOffset": 0,
+        "minElev": 0
+      },
+      "rawPts": [
+        [-0.22, -0.90], [0.18, -0.94], [0.46, -0.74], [0.46, -0.22],
+        [0.46, 0.32], [0.44, 0.76], [0.12, 0.90], [-0.14, 0.72],
+        [0.02, 0.40], [-0.24, 0.44], [-0.46, 0.68], [-0.52, 0.28],
+        [-0.36, -0.02], [-0.52, -0.34], [-0.44, -0.70]
+      ],
+      "surfaceZones": [
+        { "t0": 0.00, "t1": 0.34, "surface": "mossy_tarmac" },
+        { "t0": 0.34, "t1": 0.48, "surface": "muddy_clay" },
+        { "t0": 0.48, "t1": 0.80, "surface": "mossy_tarmac" },
+        { "t0": 0.80, "t1": 0.90, "surface": "muddy_clay" },
+        { "t0": 0.90, "t1": 1.00, "surface": "mossy_tarmac" }
+      ],
+      "shortcuts": [
+        { "tA": 0.04, "tB": 0.14, "surface": "muddy_clay", "label": "MUD TRAIL CUT" },
+        { "tA": 0.34, "tB": 0.46, "surface": "muddy_clay", "label": "TEMPLE CUT" },
+        { "tA": 0.82, "tB": 0.94, "surface": "muddy_clay", "label": "CANOPY TRAIL" }
+      ],
+      "jump": {
+        "launchStartT": 0.175,
+        "gapStartT": 0.192,
+        "gapEndT": 0.208,
+        "landEndT": 0.225,
+        "launchPeakY": 12.0,
+        "landCatchY": 10.5,
+        "airApexAddY": 8.5,
+        "waterY": -4.5,
+        "channelHalfWidth": 72,
+        "channelPerpHalf": 420,
+        "badge": "GORGE JUMP!",
+        "pierColor": "#57534e",
+        "pierDepth": 18,
+        "style": "gorge_pillars"
+      },
+      "props": [
+        { "type": "palms", "count": 90, "minOffset": 28, "maxOffset": 120 },
+        { "type": "kapok_trees", "count": 55, "minOffset": 34, "maxOffset": 140 },
+        { "type": "banana_plants", "count": 70, "minOffset": 24, "maxOffset": 80 },
+        { "type": "ferns", "count": 90, "minOffset": 24, "maxOffset": 76 },
+        { "type": "rocks", "count": 50, "minOffset": 28, "maxOffset": 110 }
+      ]
+    }
+  ]
+}

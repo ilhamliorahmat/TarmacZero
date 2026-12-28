@@ -55,9 +55,12 @@ import com.example.ui.theme.TarmacSurfaceHigh
 @Composable
 fun CareerScreen(
     profile: PlayerProfile,
+    loadedPackMapIds: Set<String> = emptySet(),
+    mapRecipesById: Map<String, com.example.game.model.TrackRecipe> = emptyMap(),
     onBack: () -> Unit,
     onStartTrack: (TrackId) -> Unit,
-    onUnlockTrack: (TrackId) -> Unit
+    onUnlockTrack: (TrackId) -> Unit,
+    onOpenMapsDlc: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val slant = rememberSlantShape(6.dp)
@@ -87,14 +90,22 @@ fun CareerScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 items(TrackId.careerTracks, key = { it.id }) { trackId ->
-                    val trackDef = remember(trackId) { TrackGenerator.getTrack(trackId) }
-                    val lengthKm = remember(trackDef) { trackDef.totalLength / 1000f }
-                    val elevations = remember(trackId) {
-                        val step = maxOf(1, trackDef.sampleCount / 80)
-                        trackDef.samples.filterIndexed { idx, _ -> idx % step == 0 }.map { it.position.y }
+                    val dataInstalled = trackId.isDataInstalled(loadedPackMapIds)
+                    val trackDef = remember(trackId, mapRecipesById, dataInstalled) {
+                        if (dataInstalled) TrackGenerator.getTrack(trackId, mapRecipesById) else null
+                    }
+                    val lengthKm = remember(trackDef) { (trackDef?.totalLength ?: 12_000f) / 1000f }
+                    val elevations = remember(trackDef) {
+                        if (trackDef == null) {
+                            emptyList()
+                        } else {
+                            val step = maxOf(1, trackDef.sampleCount / 80)
+                            trackDef.samples.filterIndexed { idx, _ -> idx % step == 0 }.map { it.position.y }
+                        }
                     }
                     val elevationRise = remember(elevations) {
-                        ((elevations.maxOrNull() ?: 0f) - (elevations.minOrNull() ?: 0f)).coerceAtLeast(0f)
+                        if (elevations.isEmpty()) 0f
+                        else ((elevations.maxOrNull() ?: 0f) - (elevations.minOrNull() ?: 0f)).coerceAtLeast(0f)
                     }
                     val unlocked = profile.isTrackUnlocked(trackId)
                     val bestPlace = profile.bestPlaceByTrack[trackId.id]
@@ -106,14 +117,24 @@ fun CareerScreen(
                             .width(296.dp)
                             .fillMaxHeight(),
                         cut = 12.dp,
-                        borderColor = if (unlocked) FlameOrange.copy(alpha = 0.55f) else AmberGold.copy(alpha = 0.45f)
+                        borderColor = when {
+                            !dataInstalled -> SlateMuted.copy(alpha = 0.55f)
+                            unlocked -> FlameOrange.copy(alpha = 0.55f)
+                            else -> AmberGold.copy(alpha = 0.45f)
+                        }
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(3.dp)
-                                    .background(if (unlocked) FlameOrange else AmberGold)
+                                    .background(
+                                        when {
+                                            !dataInstalled -> SlateMuted
+                                            unlocked -> FlameOrange
+                                            else -> AmberGold
+                                        }
+                                    )
                             )
 
                             Column(
@@ -143,7 +164,16 @@ fun CareerScreen(
                                             )
                                         }
                                         Spacer(Modifier.width(8.dp))
-                                        if (!unlocked) {
+                                        if (!dataInstalled) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(slant)
+                                                    .background(TarmacSurfaceHigh)
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text("DLC", style = MaterialTheme.typography.labelSmall, color = FlameOrange)
+                                            }
+                                        } else if (!unlocked) {
                                             Box(
                                                 modifier = Modifier
                                                     .clip(slant)
@@ -166,7 +196,6 @@ fun CareerScreen(
 
                                     Spacer(Modifier.height(6.dp))
 
-                                    // Locked biome, surface mix, and signature weather metadata tags
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -180,7 +209,11 @@ fun CareerScreen(
                                     }
                                     Spacer(Modifier.height(3.dp))
                                     Text(
-                                        text = trackId.surfaceSummary.uppercase(),
+                                        text = if (trackId.hasJump) {
+                                            "${trackId.surfaceSummary.uppercase()}  |  JUMP"
+                                        } else {
+                                            trackId.surfaceSummary.uppercase()
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SlateMuted,
                                         maxLines = 1
@@ -197,27 +230,52 @@ fun CareerScreen(
                                         .padding(10.dp),
                                     verticalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    TrackSilhouetteCanvas(
-                                        points = trackDef.minimapPoints,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(1f),
-                                        trackColor = if (unlocked) AsphaltWhite.copy(alpha = 0.88f) else SlateMuted.copy(alpha = 0.45f),
-                                        accentStartColor = if (unlocked) FlameOrange else AmberGold
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = String.format("ELEVATION (+%.1fm rise)", elevationRise),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SlateMuted
-                                    )
-                                    ElevationSparklineCanvas(
-                                        elevations = elevations,
-                                        lineColor = if (unlocked) RacingGreen else AmberGold,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(22.dp)
-                                    )
+                                    if (trackDef != null) {
+                                        TrackSilhouetteCanvas(
+                                            points = trackDef.minimapPoints,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                            trackColor = if (unlocked) AsphaltWhite.copy(alpha = 0.88f) else SlateMuted.copy(alpha = 0.45f),
+                                            accentStartColor = if (unlocked) FlameOrange else AmberGold
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = String.format("ELEVATION (+%.1fm rise)", elevationRise),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SlateMuted
+                                        )
+                                        ElevationSparklineCanvas(
+                                            elevations = elevations,
+                                            lineColor = if (unlocked) RacingGreen else AmberGold,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(22.dp)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "MAP PACK NOT INSTALLED",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = FlameOrange
+                                                )
+                                                Text(
+                                                    text = "Download ${trackId.dlcPackId ?: "map"} in Settings > Assets",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = SlateMuted
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Row(
@@ -237,7 +295,7 @@ fun CareerScreen(
                                     StatRow(label = "1st Prize", value = "${trackId.rewardFirst} CR", valueColor = AmberGold)
                                 }
 
-                                if (!unlocked) {
+                                if (dataInstalled && !unlocked) {
                                     val frac = (profile.credits.toFloat() / trackId.unlockCost.coerceAtLeast(1)).coerceIn(0f, 1f)
                                     Spacer(Modifier.height(6.dp))
                                     Box(
@@ -257,23 +315,34 @@ fun CareerScreen(
 
                                 Spacer(Modifier.height(10.dp))
 
-                                if (unlocked) {
-                                    TarmacPrimaryButton(
-                                        text = if (trackId.isEndurance) "Start Tour" else "Race Circuit",
-                                        onClick = { onStartTrack(trackId) },
-                                        icon = Icons.Default.PlayArrow,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        testTag = "career_race_${trackId.id}"
-                                    )
-                                } else {
-                                    TarmacSecondaryButton(
-                                        text = if (canAfford) "Unlock (${trackId.unlockCost} CR)" else "Need ${trackId.unlockCost - profile.credits} CR",
-                                        onClick = { onUnlockTrack(trackId) },
-                                        icon = Icons.Default.Lock,
-                                        enabled = canAfford,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        testTag = "career_unlock_${trackId.id}"
-                                    )
+                                when {
+                                    !dataInstalled -> {
+                                        TarmacSecondaryButton(
+                                            text = "Download DLC",
+                                            onClick = onOpenMapsDlc,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            testTag = "career_download_dlc_${trackId.slug}"
+                                        )
+                                    }
+                                    unlocked -> {
+                                        TarmacPrimaryButton(
+                                            text = if (trackId.isEndurance) "Start Tour" else "Race Circuit",
+                                            onClick = { onStartTrack(trackId) },
+                                            icon = Icons.Default.PlayArrow,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            testTag = "career_race_${trackId.id}"
+                                        )
+                                    }
+                                    else -> {
+                                        TarmacSecondaryButton(
+                                            text = if (canAfford) "Unlock (${trackId.unlockCost} CR)" else "Need ${trackId.unlockCost - profile.credits} CR",
+                                            onClick = { onUnlockTrack(trackId) },
+                                            icon = Icons.Default.Lock,
+                                            enabled = canAfford,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            testTag = "career_unlock_${trackId.id}"
+                                        )
+                                    }
                                 }
                             }
                         }

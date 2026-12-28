@@ -68,7 +68,8 @@ fun MainMenuScreen(
     onOpenGarage: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit,
-    onExitClick: () -> Unit
+    onExitClick: () -> Unit,
+    hasAssetUpdates: Boolean = false
 ) {
     val slashOuterShape = remember { leftBladeShape(topRatio = 1f, bottomRatio = 0.84f) }
     val bladeInnerShape = remember { leftBladeShape(topRatio = 0.986f, bottomRatio = 0.826f) }
@@ -141,7 +142,7 @@ fun MainMenuScreen(
                     )
                 }
                 Text(
-                    text = "${TrackId.SUNLINE_OVAL.displayName.uppercase()}  |  ${TrackId.SUNLINE_OVAL.defaultBiome.displayName.uppercase()}  |  ${TrackId.SUNLINE_OVAL.laps} LAPS",
+                    text = "${TrackId.HIGHLAND.displayName.uppercase()}  |  ${TrackId.HIGHLAND.defaultBiome.displayName.uppercase()}  |  12 KM",
                     style = MaterialTheme.typography.labelSmall,
                     color = AmberGold,
                     modifier = Modifier.padding(start = 6.dp)
@@ -181,14 +182,25 @@ fun MainMenuScreen(
                         modifier = Modifier.weight(1f),
                         testTag = "menu_garage_button"
                     )
-                    TarmacSecondaryButton(
-                        text = "Settings",
-                        onClick = onOpenSettings,
-                        icon = Icons.Default.Settings,
-                        horizontalPadding = 10.dp,
-                        modifier = Modifier.weight(1f),
-                        testTag = "menu_settings_button"
-                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        TarmacSecondaryButton(
+                            text = "Settings",
+                            onClick = onOpenSettings,
+                            icon = Icons.Default.Settings,
+                            horizontalPadding = 10.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "menu_settings_button"
+                        )
+                        if (hasAssetUpdates) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(8.dp)
+                                    .background(FlameOrange, shape = androidx.compose.foundation.shape.CircleShape)
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -295,7 +307,7 @@ fun MainMenuScreen(
                     color = SlateMuted
                 )
                 Text(
-                    text = TrackId.SUNLINE_OVAL.displayName.uppercase(),
+                    text = TrackId.HIGHLAND.displayName.uppercase(),
                     style = MaterialTheme.typography.labelLarge,
                     color = AsphaltWhite
                 )

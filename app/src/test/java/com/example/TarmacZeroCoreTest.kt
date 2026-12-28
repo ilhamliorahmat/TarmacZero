@@ -17,8 +17,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 class TarmacZeroCoreTest {
 
@@ -78,10 +76,10 @@ class TarmacZeroCoreTest {
             LobbyPlayer(1, 1, "Peer", 0xFF1E6BD6.toInt(), 0xFFF5F7FA.toInt(), isHost = false, isAi = false, connected = true)
         )
         val lobbyDecoded = PacketCodec.decode(
-            PacketCodec.encode(LanPacket.LobbyState(TrackId.RIDGE_SWITCHBACK.id, true, players))
+            PacketCodec.encode(LanPacket.LobbyState(TrackId.HIGHLAND.id, true, players))
         ) as? LanPacket.LobbyState
         assertNotNull(lobbyDecoded)
-        assertEquals(TrackId.RIDGE_SWITCHBACK.id, lobbyDecoded!!.trackId)
+        assertEquals(TrackId.HIGHLAND.id, lobbyDecoded!!.trackId)
         assertEquals(2, lobbyDecoded.players.size)
         assertEquals("Peer", lobbyDecoded.players[1].name)
 
@@ -102,17 +100,15 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun trackGenerator_buildsBothCircuitsWithElevation() {
-        val oval = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
-        val ridge = TrackGenerator.buildTrack(TrackId.RIDGE_SWITCHBACK)
+    fun trackGenerator_buildsHighlandWithElevationAndShortcuts() {
+        val highland = TrackGenerator.buildTrack(TrackId.HIGHLAND)
+        assertEquals(12_000f, highland.totalLength, 350f)
+        assertEquals(3, highland.shortcuts.size)
+        assertTrue(highland.minimapPoints.size in 40..300)
 
-        assertTrue(oval.totalLength > 300f)
-        assertTrue(ridge.totalLength > 300f)
-        assertEquals(oval.sampleCount / 2, oval.minimapPoints.size)
-
-        val ridgeMaxY = ridge.samples.maxOf { it.position.y }
-        val ridgeMinY = ridge.samples.minOf { it.position.y }
-        assertTrue("Expected Ridge Switchback elevation variation", ridgeMaxY - ridgeMinY > 5f)
+        val maxY = highland.samples.maxOf { it.position.y }
+        val minY = highland.samples.minOf { it.position.y }
+        assertTrue("Expected Highland elevation variation", maxY - minY > 15f)
     }
 
     @Test
@@ -128,7 +124,7 @@ class TarmacZeroCoreTest {
 
     @Test
     fun countdownAndFinishedCars_neverReverse() {
-        val track = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
+        val track = TrackGenerator.buildTrack(TrackId.HIGHLAND)
         val car = com.example.game.physics.CarPhysicsState(
             id = 0, name = "Test", bodyColorArgb = 0, accentColorArgb = 0,
             isLocalPlayer = true, isAi = false, isRemote = false,
@@ -165,7 +161,7 @@ class TarmacZeroCoreTest {
 
     @Test
     fun lapTimer_doesNotDriftOver60HzTicks() {
-        val track = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
+        val track = TrackGenerator.buildTrack(TrackId.HIGHLAND)
         val car = com.example.game.physics.CarPhysicsState(
             id = 0, name = "Timer", bodyColorArgb = 0, accentColorArgb = 0,
             isLocalPlayer = true, isAi = false, isRemote = false,
@@ -184,12 +180,12 @@ class TarmacZeroCoreTest {
 
     @Test
     fun groundHeightInterpolated_staysWithinNeighborBounds() {
-        val ridge = TrackGenerator.buildTrack(TrackId.RIDGE_SWITCHBACK)
-        val s0 = ridge.sampleAt(20)
-        val s1 = ridge.sampleAt(21)
+        val highland = TrackGenerator.buildTrack(TrackId.HIGHLAND)
+        val s0 = highland.sampleAt(20)
+        val s1 = highland.sampleAt(21)
         val midX = (s0.position.x + s1.position.x) * 0.5f
         val midZ = (s0.position.z + s1.position.z) * 0.5f
-        val h = TrackGenerator.groundHeightInterpolated(ridge, midX, midZ, 20)
+        val h = TrackGenerator.groundHeightInterpolated(highland, midX, midZ, 20)
         val minY = minOf(s0.position.y, s1.position.y) - 0.01f
         val maxY = maxOf(s0.position.y, s1.position.y) + 0.01f
         assertTrue("Interpolated height $h outside [$minY, $maxY]", h in minY..maxY)
@@ -242,7 +238,7 @@ class TarmacZeroCoreTest {
         assertTrue(TrackId.SANDBOX_OVAL.isSandbox)
         assertEquals(0, TrackId.SANDBOX_OVAL.laps)
         assertFalse(TrackId.careerTracks.contains(TrackId.SANDBOX_OVAL))
-        assertEquals(TrackId.SUNLINE_OVAL, TrackId.fromId(TrackId.SANDBOX_OVAL.id))
+        assertEquals(TrackId.HIGHLAND, TrackId.fromId(TrackId.SANDBOX_OVAL.id))
 
         val sandbox = TrackGenerator.buildTrack(TrackId.SANDBOX_OVAL)
         assertTrue("Expected huge NASCAR-style oval, got ${sandbox.totalLength}", sandbox.totalLength > 1800f)
@@ -365,14 +361,16 @@ class TarmacZeroCoreTest {
         val validSha = sec.sha256Hex("hello".toByteArray(Charsets.UTF_8))
         val manifestJson = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 2,
               "updatedAt": "2026-01-01T00:00:00Z",
               "packs": [
                 {
                   "packId": "cars",
-                  "name": "Cars Pack",
-                  "version": "1.0.0",
-                  "description": "Custom car skin",
+                  "name": "Cars Data Pack",
+                  "version": "2.0.0",
+                  "category": "cars",
+                  "minAppVersion": "0.2.2.0",
+                  "description": "Parametric car blueprints",
                   "parts": [
                     {
                       "filename": "cars.zip",
@@ -386,8 +384,11 @@ class TarmacZeroCoreTest {
             }
         """.trimIndent()
         val parsed = sec.parseManifestJson(manifestJson)
+        assertEquals(2, parsed.schemaVersion)
         assertEquals(1, parsed.packs.size)
         assertEquals("cars", parsed.packs[0].packId)
+        assertEquals(com.example.game.assets.AssetPackCategory.CARS, parsed.packs[0].category)
+        assertEquals("0.2.2.0", parsed.packs[0].minAppVersion)
         assertEquals(validSha, parsed.packs[0].parts[0].sha256)
 
         val badHttpManifest = manifestJson.replace("https://example.com", "http://example.com")
@@ -401,60 +402,106 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun objLoaderAndMeshNormalizer_parseAndAlignCarSkin() {
-        val obj = """
-            v -2.0 1.0 -5.0
-            v  2.0 1.0 -5.0
-            v  2.0 1.0  5.0
-            v -2.0 1.0  5.0
-            v  0.0 4.0  0.0
-            f 1 2 3 4
-            f 1 2 5
-        """.trimIndent()
-        val parsed = com.example.game.assets.ObjLoader.parse(obj)
-        assertEquals(9, parsed.vertexCount)
+    fun proceduralCarBlueprints_allThirteenBuildValidDistinctGeometryAndHulls() {
+        val allIds = com.example.game.model.CarCatalog.allCars.map { it.id }
+        assertEquals(13, allIds.size)
+        val builtIn = com.example.game.model.ProceduralCarBlueprints.builtIn
+        assertEquals(1, builtIn.size)
 
-        val norm = com.example.game.assets.MeshNormalizer.normalizeForSlot(
-            parsed,
-            com.example.game.assets.AssetSlot.CAR_SKIN
-        )
-        var minY = Float.POSITIVE_INFINITY
-        var minZ = Float.POSITIVE_INFINITY
-        var maxZ = Float.NEGATIVE_INFINITY
-        val stride = com.example.game.assets.CpuMeshData.FLOATS_PER_VERTEX
-        for (i in 0 until norm.vertexCount) {
-            val y = norm.vertices[i * stride + 1]
-            val z = norm.vertices[i * stride + 2]
-            if (y < minY) minY = y
-            if (z < minZ) minZ = z
-            if (z > maxZ) maxZ = z
+        val rootDir = java.io.File("../asset_packs_src").takeIf { it.isDirectory }
+            ?: java.io.File("asset_packs_src")
+        val mergedDlc = LinkedHashMap<String, com.example.game.model.ProceduralCarBlueprint>()
+        for (car in com.example.game.model.CarCatalog.allCars.filter { !it.isBuiltIn }) {
+            val file = java.io.File(rootDir, "${car.dlcPackId}/cars.json")
+            mergedDlc.putAll(com.example.game.assets.AssetSecurity.parseCarBlueprintsJson(file.readText(Charsets.UTF_8)))
         }
-        assertEquals(0f, minY, 0.001f)
-        assertEquals(4.20f, maxZ - minZ, 0.01f)
+        assertEquals(12, mergedDlc.size)
+
+        val seenSignatures = mutableSetOf<String>()
+        for (id in allIds) {
+            val bp = com.example.game.model.ProceduralCarBlueprints.forCar(id, mergedDlc)
+            assertEquals(id, bp.carId)
+            assertTrue("Invalid dimensions for $id", bp.hasValidDimensions())
+            val anchors = bp.wheelAnchors()
+            assertEquals(4, anchors.size)
+            assertTrue("Front anchors should have positive Z for $id", anchors.count { it.isFront && it.z > 0f } == 2)
+            assertTrue("Rear anchors should have negative Z for $id", anchors.count { !it.isFront && it.z < 0f } == 2)
+
+            val geom = com.example.game.render.ProceduralCarBuilder.buildRaw(bp)
+            assertTrue("Body vertices missing for $id", geom.bodyVerts.isNotEmpty())
+            assertTrue("Wheel vertices missing for $id", geom.wheelVerts.isNotEmpty())
+            assertTrue("Trim vertices missing for $id", geom.trimVerts.isNotEmpty())
+            assertTrue("Hull must be valid for $id", geom.hull.count in 4..com.example.game.physics.CarSkinHull.MAX_HULL_VERTICES)
+            assertTrue("Hull length must be positive for $id", (geom.hull.maxZ - geom.hull.minZ) > 3.0f)
+            assertTrue("Hull width must be positive for $id", (geom.hull.maxX - geom.hull.minX) > 1.4f)
+
+            val sig = "${bp.style}:${bp.lengthM}:${bp.widthM}:${bp.chassisHeightM}:${bp.cabinHeightM}:${bp.hasRearWing}:${bp.hasRoofRack}:${bp.hasBullBar}:${bp.hasLightBar}"
+            assertTrue("Duplicate silhouette signature for $id: $sig", seenSignatures.add(sig))
+        }
     }
 
     @Test
-    fun glbLoader_rejectsBadMagicAndTruncatedHeader() {
-        var failedSmall = false
-        try {
-            com.example.game.assets.GlbLoader.parseBytes(byteArrayOf(1, 2, 3, 4))
-        } catch (_: IllegalArgumentException) {
-            failedSmall = true
-        }
-        assertTrue(failedSmall)
+    fun assetSecurity_parsesCarBlueprintsClampsBoundsAndRejectsInvalidJson() {
+        val sec = com.example.game.assets.AssetSecurity
+        val validJson = """
+            {
+              "cars": [
+                {
+                  "carId": "tarmac_wheelers",
+                  "style": "muscle",
+                  "lengthM": 99.0,
+                  "widthM": 0.2,
+                  "chassisHeightM": 0.45,
+                  "groundClearanceM": 0.22,
+                  "cabinHeightM": 0.38,
+                  "cabinLengthRatio": 0.36,
+                  "cabinOffsetZRatio": -0.08,
+                  "hoodLengthRatio": 0.38,
+                  "wheelRadiusM": 0.34,
+                  "wheelWidthM": 0.24,
+                  "wheelbaseRatio": 0.60,
+                  "hasRearWing": true,
+                  "hasRoofRack": false,
+                  "hasBullBar": false,
+                  "hasLightBar": false
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = sec.parseCarBlueprintsJson(validJson)
+        val bp = parsed["tarmac_wheelers"]
+        assertNotNull(bp)
+        assertEquals(com.example.game.model.CarBodyStyle.MUSCLE, bp!!.style)
+        assertEquals(5.10f, bp.lengthM, 0.001f)
+        assertEquals(1.56f, bp.widthM, 0.001f)
+        assertTrue(bp.hasValidDimensions())
 
-        val bad = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(0x12345678)
-            .putInt(2)
-            .putInt(24)
-            .array()
-        var failedMagic = false
+        var rejectedHtml = false
         try {
-            com.example.game.assets.GlbLoader.parseBytes(bad)
+            sec.parseCarBlueprintsJson("<html>challenge</html>")
         } catch (_: IllegalArgumentException) {
-            failedMagic = true
+            rejectedHtml = true
         }
-        assertTrue(failedMagic)
+        assertTrue("HTML challenge must be rejected for cars.json", rejectedHtml)
+
+        var rejectedMissing = false
+        try {
+            sec.parseCarBlueprintsJson("""{"wrong": []}""")
+        } catch (_: IllegalArgumentException) {
+            rejectedMissing = true
+        }
+        assertTrue("Malformed cars.json missing 'cars' array must be rejected", rejectedMissing)
+    }
+
+    @Test
+    fun assetSecurity_checksAppVersionCompatibility() {
+        val sec = com.example.game.assets.AssetSecurity
+        assertTrue(sec.isAppVersionCompatible("0.2.2.0 (Beta)", ""))
+        assertTrue(sec.isAppVersionCompatible("0.2.2.0 (Beta)", "0.2.2.0"))
+        assertTrue(sec.isAppVersionCompatible("0.2.3.0 (Beta)", "0.2.2.0"))
+        assertTrue(sec.isAppVersionCompatible("1.0.0", "0.9.9.9"))
+        assertFalse(sec.isAppVersionCompatible("0.2.1.0 (Beta)", "0.2.2.0"))
+        assertFalse(sec.isAppVersionCompatible("0.2.2.0", "0.2.2.1"))
     }
 
     @Test
@@ -528,13 +575,13 @@ class TarmacZeroCoreTest {
 
     @Test
     fun carCatalog_reducedPayoutsScaleByClassAndTrack() {
-        assertEquals(220, TrackId.SUNLINE_OVAL.rewardFirst)
-        assertEquals(1800, TrackId.RIDGE_SWITCHBACK.unlockCost)
-        assertEquals(380, TrackId.RIDGE_SWITCHBACK.rewardFirst)
+        assertEquals(320, TrackId.HIGHLAND.rewardFirst)
+        assertEquals(1200, TrackId.MESA.unlockCost)
+        assertEquals(450, TrackId.MESA.rewardFirst)
 
-        val eReward = com.example.game.model.CarCatalog.rewardForRace(TrackId.SUNLINE_OVAL, 1, 450)
-        val cReward = com.example.game.model.CarCatalog.rewardForRace(TrackId.SUNLINE_OVAL, 1, 1100)
-        assertEquals(220, eReward)
+        val eReward = com.example.game.model.CarCatalog.rewardForRace(TrackId.HIGHLAND, 1, 450)
+        val cReward = com.example.game.model.CarCatalog.rewardForRace(TrackId.HIGHLAND, 1, 1100)
+        assertEquals(320, eReward)
         assertTrue("Class C payout ($cReward) should exceed Class E ($eReward)", cReward > eReward)
     }
 
@@ -579,29 +626,98 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun splitCarPackGlbs_allTwelvePairsExistAndHaveValidGlbHeaders() {
-        val packDir = java.io.File("../asset_packs_src/cars").takeIf { it.isDirectory }
-            ?: java.io.File("asset_packs_src/cars")
-        assertTrue("Expected asset_packs_src/cars directory", packDir.isDirectory)
-        assertTrue("Expected pack.json", java.io.File(packDir, "pack.json").isFile)
-        assertTrue("Expected License.txt", java.io.File(packDir, "License.txt").isFile)
+    fun builtInIsolation_onlyHighlandSandboxAndStarterCarAreBundled() {
+        assertTrue(TrackId.HIGHLAND.isBuiltIn)
+        assertTrue(TrackId.SANDBOX_OVAL.isBuiltIn)
+        assertEquals(8, TrackId.dlcTracks.size)
+        assertTrue(TrackId.dlcTracks.none { it.isBuiltIn })
+        assertTrue(com.example.game.model.BuiltInTrackRecipes.forTrack("highland") != null)
+        assertTrue(com.example.game.model.BuiltInTrackRecipes.forTrack("sandbox_oval") != null)
+        assertEquals(null, com.example.game.model.BuiltInTrackRecipes.forTrack("harbor"))
+        assertEquals(null, com.example.game.model.BuiltInTrackRecipes.forTrack("jakarta"))
+        assertEquals(com.example.game.model.CarCatalog.STARTER_CAR_ID, com.example.game.model.ProceduralCarBlueprints.STARTER_BLUEPRINT.carId)
+        assertEquals(setOf(com.example.game.model.CarCatalog.STARTER_CAR_ID), com.example.game.model.CarCatalog.allCars.filter { it.isBuiltIn }.map { it.id }.toSet())
+    }
 
-        val allIds = listOf(
-            "monda_city", "folkscart_van", "sheep_trail", "baguette_street",
-            "maung_tactical", "murrika_marro", "polvec",
-            "rally", "lamb", "italia", "ghini", "fenyr"
-        )
-        for (id in allIds) {
-            for (name in listOf("$id.glb", "${id}_wheel.glb")) {
-                val f = java.io.File(packDir, name)
-                assertTrue("Missing $name", f.isFile && f.length() > 1000L)
-                val bytes = f.readBytes()
-                val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-                assertEquals("Bad GLB magic in $name", com.example.game.assets.GlbLoader.GLB_MAGIC, buf.int)
-                assertEquals("Bad glTF version in $name", 2, buf.int)
-                assertEquals("Size mismatch in $name", bytes.size, buf.int)
+    @Test
+    fun assetPackSrc_all20ModularDlcPacksParseAndValidate() {
+        val rootDir = java.io.File("../asset_packs_src").takeIf { it.isDirectory }
+            ?: java.io.File("asset_packs_src")
+        assertTrue("Expected asset_packs_src directory", rootDir.isDirectory)
+
+        val expectedMaps = TrackId.dlcTracks.map { it.dlcPackId!! }.toSet()
+        val expectedCars = com.example.game.model.CarCatalog.allCars
+            .filter { !it.isBuiltIn }
+            .map { it.dlcPackId!! }
+            .toSet()
+        assertEquals(8, expectedMaps.size)
+        assertEquals(12, expectedCars.size)
+
+        val mergedCars = LinkedHashMap<String, com.example.game.model.ProceduralCarBlueprint>()
+        for (packId in expectedCars) {
+            val dir = java.io.File(rootDir, packId)
+            assertTrue("Missing car pack dir: $packId", dir.isDirectory)
+            assertTrue("Missing pack.json in $packId", java.io.File(dir, "pack.json").isFile)
+            val carsFile = java.io.File(dir, "cars.json")
+            assertTrue("Missing cars.json in $packId", carsFile.isFile)
+            val parsed = com.example.game.assets.AssetSecurity.parseCarBlueprintsJson(carsFile.readText(Charsets.UTF_8))
+            assertEquals("Expected 1 car in $packId", 1, parsed.size)
+            parsed.values.forEach { assertTrue("Invalid blueprint in $packId", it.hasValidDimensions()) }
+            mergedCars.putAll(parsed)
+        }
+        val expectedNonStarterCarIds = com.example.game.model.CarCatalog.allCars.filter { !it.isBuiltIn }.map { it.id }.toSet()
+        assertEquals(expectedNonStarterCarIds, mergedCars.keys)
+
+        val mergedMaps = LinkedHashMap<String, com.example.game.model.TrackRecipe>()
+        for (packId in expectedMaps) {
+            val dir = java.io.File(rootDir, packId)
+            assertTrue("Missing map pack dir: $packId", dir.isDirectory)
+            assertTrue("Missing pack.json in $packId", java.io.File(dir, "pack.json").isFile)
+            val mapsFile = java.io.File(dir, "maps.json")
+            assertTrue("Missing maps.json in $packId", mapsFile.isFile)
+            val parsed = com.example.game.assets.AssetSecurity.parseMapRecipesJson(mapsFile.readText(Charsets.UTF_8))
+            assertEquals("Expected 1 map in $packId", 1, parsed.size)
+            mergedMaps.putAll(parsed)
+        }
+        assertEquals(TrackId.dlcTracks.map { it.slug }.toSet(), mergedMaps.keys)
+
+        // Build every DLC map from parsed JSON and verify ~12 km length, valid jumps, and shortcuts
+        for (tid in TrackId.dlcTracks) {
+            val built = TrackGenerator.buildTrack(tid, mergedMaps)
+            assertEquals("Length mismatch for $tid", 12_000f, built.totalLength, 350f)
+            assertTrue("Expected minimap points for $tid", built.minimapPoints.size in 40..300)
+            if (tid.hasJump) {
+                assertNotNull("Expected jump spec on $tid", built.jump)
+                val jump = built.jump!!
+                assertTrue("Expected peak airborne arc > 0 on $tid", jump.airborneArcOffsetAt((jump.gapStartT + jump.gapEndT) * 0.5f) > 1.0f)
+                assertTrue("Expected gap samples omitted on $tid", built.samples.any { it.inGap })
             }
         }
+    }
+
+    @Test
+    fun assetPackManager_buildsDeduplicatedPartFailoverUrls() {
+        val mgr = com.example.game.assets.AssetPackManager.Companion
+        val base1 = mgr.originBaseUrl("https://cdn.example.com/game/assets/manifest.json?v=1")
+        val base2 = mgr.originBaseUrl("https://github.com/org/repo/releases/download/assets-latest/manifest.json")
+        assertEquals("https://cdn.example.com/game/assets", base1)
+        assertEquals("https://github.com/org/repo/releases/download/assets-latest", base2)
+        assertNull(mgr.originBaseUrl("http://insecure.example.com/manifest.json"))
+
+        val part = com.example.game.assets.AssetPackPart(
+            filename = "cars.zip",
+            url = "https://cdn.example.com/game/assets/cars.zip",
+            sha256 = "0".repeat(64),
+            sizeBytes = 1024L
+        )
+        val urls = mgr.buildPartFailoverUrls(part, listOfNotNull(base1, base2))
+        assertEquals(
+            listOf(
+                "https://cdn.example.com/game/assets/cars.zip",
+                "https://github.com/org/repo/releases/download/assets-latest/cars.zip"
+            ),
+            urls
+        )
     }
 
     @Test
@@ -640,9 +756,9 @@ class TarmacZeroCoreTest {
             -0.60f to 2.25f,
             0.0f to 0.0f
         )
-        val verts = FloatArray(rawPts.size * com.example.game.assets.CpuMeshData.FLOATS_PER_VERTEX)
+        val verts = FloatArray(rawPts.size * com.example.game.physics.CarSkinHull.FLOATS_PER_VERTEX)
         rawPts.forEachIndexed { idx, (x, z) ->
-            val base = idx * com.example.game.assets.CpuMeshData.FLOATS_PER_VERTEX
+            val base = idx * com.example.game.physics.CarSkinHull.FLOATS_PER_VERTEX
             verts[base] = x
             verts[base + 1] = 0.5f
             verts[base + 2] = z
@@ -662,7 +778,7 @@ class TarmacZeroCoreTest {
 
     @Test
     fun guardrailCollision_allowsCurbRidingAndStopsSkinFlushAtVisibleRail() {
-        val track = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
+        val track = TrackGenerator.buildTrack(TrackId.HIGHLAND)
         val s0 = track.sampleAt(0)
         val car = com.example.game.physics.CarPhysicsState(
             id = 0, name = "Starter", bodyColorArgb = 0, accentColorArgb = 0,
@@ -688,7 +804,7 @@ class TarmacZeroCoreTest {
 
     @Test
     fun satCarCollisions_noDoorForcefieldAndPreventsNoseClippingAndWallEscape() {
-        val track = TrackGenerator.buildTrack(TrackId.SUNLINE_OVAL)
+        val track = TrackGenerator.buildTrack(TrackId.HIGHLAND)
         val s0 = track.sampleAt(0)
         val tune = VehicleTuning.fromUpgrades(com.example.game.model.UpgradeLevels())
         fun makeCar(id: Int): com.example.game.physics.CarPhysicsState {
@@ -740,38 +856,36 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun enduranceTracks_matchTargetLengthsSurfacesAndNoGaps() {
-        val expectations = listOf(
-            Triple(TrackId.OUTBACK_CANYON, 12_500f, setOf(com.example.game.model.TrackSurface.DIRT, com.example.game.model.TrackSurface.TARMACADAM)),
-            Triple(TrackId.HARBOR_COAST, 14_000f, setOf(com.example.game.model.TrackSurface.TARMACADAM, com.example.game.model.TrackSurface.ASPHALT)),
-            Triple(TrackId.GLACIER_PASS, 16_000f, setOf(com.example.game.model.TrackSurface.SNOW, com.example.game.model.TrackSurface.TARMACADAM)),
-            Triple(
-                TrackId.GRAND_HORIZON,
-                20_000f,
-                setOf(
-                    com.example.game.model.TrackSurface.ASPHALT,
-                    com.example.game.model.TrackSurface.TARMACADAM,
-                    com.example.game.model.TrackSurface.DIRT,
-                    com.example.game.model.TrackSurface.SNOW
-                )
-            )
-        )
-        for ((trackId, targetLen, expectedSurfaces) in expectations) {
-            val track = TrackGenerator.buildTrack(trackId)
-            assertEquals("Length mismatch for $trackId", targetLen, track.totalLength, targetLen * 0.025f)
-            assertTrue("Expected non-empty minimap for $trackId", track.minimapPoints.size in 40..220)
-            val presentSurfaces = track.samples.map { it.surface }.toSet()
-            assertEquals("Surface mix mismatch for $trackId", expectedSurfaces, presentSurfaces)
-
-            val avgSeg = track.totalLength / track.sampleCount
-            for (i in 0 until track.sampleCount) {
-                val a = track.sampleAt(i).position
-                val b = track.sampleAt(i + 1).position
-                val step = kotlin.math.sqrt((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z))
-                assertTrue("Teleport gap on $trackId at $i: $step vs avg $avgSeg", step < avgSeg * 2.5f)
-            }
-            assertTrue("Endurance track $trackId must flag isEndurance", trackId.isEndurance)
+    fun mapRecipesParser_rejectsInvalidAndClampsOutOfRangeValues() {
+        var threwHtml = false
+        try {
+            com.example.game.assets.AssetSecurity.parseMapRecipesJson("<html>blocked</html>")
+        } catch (_: Exception) {
+            threwHtml = true
         }
+        assertTrue("HTML challenge must be rejected", threwHtml)
+
+        val validJson = """
+            {
+              "maps": [{
+                "id": "harbor",
+                "displayName": "Harbor",
+                "biome": "HARBOR",
+                "weather": "MIST",
+                "targetLengthM": 999999,
+                "roadHalfWidth": 99,
+                "rawPts": [[0,0],[100,0],[100,100],[0,100]],
+                "elevation": {"kind": "FLAT"},
+                "surfaceZones": [{"startT": 0.0, "endT": 1.0, "surface": "CONCRETE"}],
+                "shortcuts": [],
+                "props": []
+              }]
+            }
+        """.trimIndent()
+        val parsed = com.example.game.assets.AssetSecurity.parseMapRecipesJson(validJson)
+        val recipe = parsed["harbor"]!!
+        assertTrue("Target length should be clamped safely", recipe.sanitized().targetLengthM <= 30_000f)
+        assertTrue("Road half width should be clamped safely", recipe.sanitized().roadHalfWidth <= 16f)
     }
 
     @Test
@@ -811,8 +925,8 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun appVersionConfig_is0210BetaBuild9() {
-        assertEquals("0.2.1.0 (Beta)", com.example.BuildConfig.VERSION_NAME)
-        assertEquals(9, com.example.BuildConfig.VERSION_CODE)
+    fun appVersionConfig_is0230BetaBuild11() {
+        assertEquals("0.2.3.0 (Beta)", com.example.BuildConfig.VERSION_NAME)
+        assertEquals(11, com.example.BuildConfig.VERSION_CODE)
     }
 }

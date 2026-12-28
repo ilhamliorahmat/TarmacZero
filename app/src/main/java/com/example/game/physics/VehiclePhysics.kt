@@ -113,6 +113,12 @@ class CarPhysicsState(
     var braking: Boolean = false
     var drifting: Boolean = false
     var wrongWay: Boolean = false
+    var airborne: Boolean = false
+    var onShortcut: Boolean = false
+    var activeShortcutIndex: Int = -1
+    var shortcutT: Float = 0f
+    var activeJumpBadge: String? = null
+    var activeSurfaceLabel: String = ""
 
     // Progress & timing (Double seconds avoids 60 Hz truncation drift)
     var sampleIndex: Int = 0
@@ -163,6 +169,12 @@ class CarPhysicsState(
         braking = false
         drifting = false
         wrongWay = false
+        airborne = false
+        onShortcut = false
+        activeShortcutIndex = -1
+        shortcutT = 0f
+        activeJumpBadge = null
+        activeSurfaceLabel = track.samples.firstOrNull()?.surface?.displayName.orEmpty()
         capturePrevPose()
         val proj = track.projectPoint(x, z, null)
         sampleIndex = proj.sampleIndex
@@ -355,19 +367,105 @@ object VehiclePhysics {
         car.x += car.vx * dt
         car.z += car.vz * dt
 
-        // Track projection, elevation, and 3D-skin-accurate guardrail collision (allows curb riding)
-        val proj = track.projectPoint(car.x, car.z, car.sampleIndex)
-        car.sampleIndex = proj.sampleIndex
-        val s = proj.sample
-        clampToGuardrail(car, track, applyBounce = true, dt = dt, cachedProj = proj)
+        // Track projection (supports entering/exiting chord shortcuts + main spline)
+        var effectiveSample: com.example.game.track.TrackSample
+        var effectiveNormProgress: Float
+        var activeShortcut = if (car.onShortcut && car.activeShortcutIndex in track.shortcuts.indices) {
+            track.shortcuts[car.activeShortcutIndex]
+        } else {
+            null
+        }
+
+        val mainProj = track.projectPoint(car.x, car.z, car.sampleIndex)
+        if (activeShortcut == null && track.shortcuts.isNotEmpty() && !mainProj.sample.inGap) {
+            // Allow smooth entry onto a nearby shortcut when close to its mouth/body
+            for (sc in track.shortcuts) {
+                val scProj = sc.projectPoint(car.x, car.z)
+                val scLimit = sc.halfWidth + 2.2f
+                val mainEdgeDist = abs(mainProj.lateralOffset)
+                if (scProj.distanceSq <= scLimit * scLimit && mainEdgeDist > track.roadHalfWidth * 0.45f) {
+                    activeShortcut = sc
+                    car.onShortcut = true
+                    car.activeShortcutIndex = sc.index
+                    break
+                }
+            }
+        }
+
+        if (activeShortcut != null) {
+            val scProj = activeShortcut.projectPoint(car.x, car.z)
+            val distFromSc = sqrt(scProj.distanceSq)
+            val scLimit = activeShortcut.halfWidth + CarSkinHull.GUARDRAIL_INNER_OFFSET * 0.85f
+            if (scProj.sample.index >= 4 && scProj.sample.nearShortcutMouth && mainProj.distanceSq < (track.roadHalfWidth * 0.85f).let { it * it }) {
+                // Rejoined main road cleanly
+                car.onShortcut = false
+                car.activeShortcutIndex = -1
+                car.shortcutT = 0f
+                activeShortcut = null
+                car.sampleIndex = mainProj.sampleIndex
+                effectiveSample = mainProj.sample
+                effectiveNormProgress = mainProj.normalizedProgress
+                clampToGuardrail(car, track, applyBounce = true, dt = dt, cachedProj = mainProj)
+            } else {
+                // Stay bounded gently inside shortcut corridor
+                if (distFromSc > scLimit && !scProj.sample.nearShortcutMouth) {
+                    val pushSide = if (scProj.lateralOffset >= 0f) 1f else -1f
+                    val pushBack = abs(scProj.lateralOffset) - scLimit
+                    if (pushBack > 0f) {
+                        car.x -= scProj.sample.right.x * pushSide * pushBack
+                        car.z -= scProj.sample.right.z * pushSide * pushBack
+                    }
+                }
+                car.shortcutT = scProj.normalizedProgress
+                car.sampleIndex = track.sampleIndexAtT(scProj.normalizedProgress)
+                effectiveSample = scProj.sample
+                effectiveNormProgress = scProj.normalizedProgress
+            }
+        } else {
+            car.sampleIndex = mainProj.sampleIndex
+            effectiveSample = mainProj.sample
+            effectiveNormProgress = mainProj.normalizedProgress
+            if (!effectiveSample.inGap) {
+                clampToGuardrail(car, track, applyBounce = true, dt = dt, cachedProj = mainProj)
+            }
+        }
+
+        // Jump airborne state & parabolic flight height
+        val jump = track.jump
+        val inAirGap = !car.onShortcut && jump != null && effectiveSample.inGap
+        val onJumpRamp = !car.onShortcut && jump != null && !inAirGap &&
+            effectiveSample.t in jump.launchStartT..jump.landEndT
+
+        car.airborne = inAirGap
+        car.activeJumpBadge = if (inAirGap || onJumpRamp) jump?.badge else null
+        car.activeSurfaceLabel = if (car.onShortcut && activeShortcut != null) {
+            activeShortcut.spec.label
+        } else {
+            effectiveSample.surface.displayName
+        }
 
         // Smooth elevation & slope pitch (interpolated between spline samples)
-        val targetY = TrackGenerator.groundHeightInterpolated(track, car.x, car.z, car.sampleIndex)
-        car.y += (targetY - car.y) * min(1f, 22f * dt)
-        val targetPitch = TrackGenerator.slopePitchAt(s, car.headingYaw) +
-            (if (isBraking && speedAbs > 3f) 0.045f else if (throttle > 0.2f) -0.032f else 0f)
-        val targetRoll = (-steerInput * (speedAbs / car.tuning.maxForwardSpeedMps).coerceIn(0f, 1f) * 0.11f) +
-            (lateralVel * -0.008f).coerceIn(-0.08f, 0.08f)
+        val targetY = if (car.onShortcut) {
+            effectiveSample.position.y
+        } else if (inAirGap && jump != null) {
+            effectiveSample.baseY + jump.airborneArcOffsetAt(effectiveSample.t)
+        } else {
+            TrackGenerator.groundHeightInterpolated(track, car.x, car.z, car.sampleIndex)
+        }
+        car.y += (targetY - car.y) * min(1f, if (inAirGap) 26f * dt else 22f * dt)
+        val targetPitch = if (inAirGap && jump != null) {
+            val u = ((effectiveSample.t - jump.gapStartT) / (jump.gapEndT - jump.gapStartT).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+            ((u - 0.5f) * 0.28f)
+        } else {
+            TrackGenerator.slopePitchAt(effectiveSample, car.headingYaw) +
+                (if (isBraking && speedAbs > 3f) 0.045f else if (throttle > 0.2f) -0.032f else 0f)
+        }
+        val targetRoll = if (inAirGap) {
+            car.roll * 0.92f
+        } else {
+            (-steerInput * (speedAbs / car.tuning.maxForwardSpeedMps).coerceIn(0f, 1f) * 0.11f) +
+                (lateralVel * -0.008f).coerceIn(-0.08f, 0.08f)
+        }
 
         car.pitch += (targetPitch - car.pitch) * min(1f, 10f * dt)
         car.roll += (targetRoll - car.roll) * min(1f, 10f * dt)
@@ -379,17 +477,17 @@ object VehiclePhysics {
 
         car.signedSpeed = forwardVel
         car.braking = isBraking
-        car.drifting = drifting
+        car.drifting = if (inAirGap) false else drifting
 
         // Wrong-way check (disabled in sandbox testbed so reversing/free tests stay clean)
-        val headingDot = nfx * s.forward.x + nfz * s.forward.z
+        val headingDot = nfx * effectiveSample.forward.x + nfz * effectiveSample.forward.z
         car.wrongWay = targetLaps > 0 && !car.finished && speedAbs > 3.5f && headingDot < -0.35f
 
         // Checkpoint & lap tracking (Double-precision seconds eliminates truncation drift)
         if (!car.finished) {
             car.currentLapElapsedSec += dt.toDouble()
             car.currentLapElapsedMs = (car.currentLapElapsedSec * 1000.0).toLong()
-            updateLapProgress(car, proj.normalizedProgress, totalRaceMs, targetLaps)
+            updateLapProgress(car, effectiveNormProgress, totalRaceMs, targetLaps)
         }
     }
 
@@ -473,6 +571,7 @@ object VehiclePhysics {
         val proj = cachedProj ?: track.projectPoint(car.x, car.z, car.sampleIndex)
         car.sampleIndex = proj.sampleIndex
         val s = proj.sample
+        if (car.onShortcut || s.inGap || s.nearShortcutMouth) return
         val railLimit = track.roadHalfWidth + CarSkinHull.GUARDRAIL_INNER_OFFSET
         val ext = car.skinHull.lateralExtents(car.headingYaw, s.right.x, s.right.z)
         val minLat = proj.lateralOffset + ext[0]

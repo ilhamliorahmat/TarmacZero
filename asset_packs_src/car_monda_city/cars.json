@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "monda_city",
+      "style": "hatchback",
+      "lengthM": 3.78,
+      "widthM": 1.72,
+      "chassisHeightM": 0.44,
+      "groundClearanceM": 0.22,
+      "cabinHeightM": 0.50,
+      "cabinLengthRatio": 0.56,
+      "cabinOffsetZRatio": -0.10,
+      "hoodLengthRatio": 0.26,
+      "wheelRadiusM": 0.30,
+      "wheelWidthM": 0.20,
+      "wheelbaseRatio": 0.64,
+      "hasRearWing": false,
+      "hasRoofRack": false,
+      "hasBullBar": false,
+      "hasLightBar": false
+    }
+  ]
+}

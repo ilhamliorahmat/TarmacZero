@@ -45,16 +45,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.game.assets.AssetCatalogSnapshot
+import com.example.game.assets.AssetPackCategory
 import com.example.game.assets.AssetSettings
 import com.example.game.assets.AssetSyncState
 import com.example.game.assets.AudioSettings
 import com.example.game.assets.InstalledAssetPack
+import com.example.game.assets.RemotePackCatalogEntry
 import com.example.game.model.ControlSettings
 import com.example.game.model.GraphicsSettings
 import com.example.game.model.InputMode
 import com.example.game.model.PlayerProfile
 import com.example.game.model.TelemetrySnapshot
 import com.example.game.model.TrackBiome
+import com.example.game.model.TrackId
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.TarmacConfirmDialog
 import com.example.ui.components.TarmacPanel
@@ -90,15 +94,24 @@ fun SettingsScreen(
     onRescanGamepad: () -> Boolean,
     onRecalibrateSensor: () -> Unit,
     onSetShowTelemetryOverlay: (Boolean) -> Unit,
-    onStartSandbox: (TrackBiome) -> Unit,
+    onStartDevTestTrack: (TrackId, TrackBiome, Float) -> Unit,
     onSetDevCredits: (Int) -> Unit = {},
     onLockDevMode: () -> Unit,
     onResetCareerProgress: () -> Unit,
     installedPacks: List<InstalledAssetPack> = emptyList(),
+    loadedPackMapIds: Set<String> = emptySet(),
+    remoteCatalog: AssetCatalogSnapshot? = null,
     assetSyncState: AssetSyncState = AssetSyncState.Idle,
+    hasAssetUpdates: Boolean = false,
+    initialAssetsFilter: AssetPackCategory? = null,
+    onConsumeInitialAssetsFilter: () -> Unit = {},
     onUpdateAudioSettings: (AudioSettings) -> Unit = {},
     onUpdateAssetSettings: (AssetSettings) -> Unit = {},
+    onCheckAssetCatalog: (String, String) -> Unit = { _, _ -> },
+    onInstallCatalogPack: (String) -> Unit = {},
+    onInstallBatchPacks: (List<RemotePackCatalogEntry>) -> Unit = {},
     onSyncAssetsRemote: (String, String) -> Unit = { _, _ -> },
+    onCancelAssetSync: () -> Unit = {},
     onImportAssetZip: () -> Unit = {},
     onTogglePackEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeletePack: (String) -> Unit = {}
@@ -112,7 +125,17 @@ fun SettingsScreen(
             listOf(SettingsTab.GENERAL, SettingsTab.GRAPHICS, SettingsTab.CONTROLS, SettingsTab.ASSETS)
         }
     }
-    var activeTab by remember { mutableStateOf(SettingsTab.GENERAL) }
+    var activeTab by remember {
+        mutableStateOf(if (initialAssetsFilter != null) SettingsTab.ASSETS else SettingsTab.GENERAL)
+    }
+    var assetsFilter by remember { mutableStateOf(initialAssetsFilter) }
+    androidx.compose.runtime.LaunchedEffect(initialAssetsFilter) {
+        if (initialAssetsFilter != null) {
+            activeTab = SettingsTab.ASSETS
+            assetsFilter = initialAssetsFilter
+            onConsumeInitialAssetsFilter()
+        }
+    }
     if (!tabs.contains(activeTab)) activeTab = SettingsTab.GENERAL
 
     var showResetDialog by remember { mutableStateOf(false) }
@@ -147,14 +170,25 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 tabs.forEach { tab ->
-                    SettingOptionChip(
-                        label = tab.label,
-                        selected = activeTab == tab,
-                        enabled = true,
-                        onClick = { activeTab = tab },
-                        testTag = "settings_tab_${tab.name.lowercase()}",
-                        modifier = Modifier.weight(1f)
-                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        SettingOptionChip(
+                            label = tab.label,
+                            selected = activeTab == tab,
+                            enabled = true,
+                            onClick = { activeTab = tab },
+                            testTag = "settings_tab_${tab.name.lowercase()}",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (tab == SettingsTab.ASSETS && hasAssetUpdates) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(7.dp)
+                                    .background(FlameOrange, shape = androidx.compose.foundation.shape.CircleShape)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -191,7 +225,9 @@ fun SettingsScreen(
                     SettingsTab.ASSETS -> SettingsAssetsTab(
                         assetSettings = profile.assetSettings,
                         installedPacks = installedPacks,
+                        remoteCatalog = remoteCatalog,
                         syncState = assetSyncState,
+                        initialFilter = assetsFilter,
                         onSaveUrls = { primary, mirror ->
                             onUpdateAssetSettings(
                                 profile.assetSettings.copy(
@@ -200,7 +236,11 @@ fun SettingsScreen(
                                 )
                             )
                         },
-                        onSyncRemote = onSyncAssetsRemote,
+                        onCheckCatalog = onCheckAssetCatalog,
+                        onInstallCatalogPack = onInstallCatalogPack,
+                        onInstallBatchPacks = onInstallBatchPacks,
+                        onSyncAllRemote = onSyncAssetsRemote,
+                        onCancelSync = onCancelAssetSync,
                         onImportLocalZip = onImportAssetZip,
                         onTogglePackEnabled = onTogglePackEnabled,
                         onDeletePack = onDeletePack
@@ -209,9 +249,14 @@ fun SettingsScreen(
                         telemetry = telemetry,
                         currentCredits = profile.credits,
                         showTelemetryOverlay = profile.showTelemetryOverlay,
+                        loadedPackMapIds = loadedPackMapIds,
                         onSetShowTelemetryOverlay = onSetShowTelemetryOverlay,
                         onSetDevCredits = onSetDevCredits,
-                        onStartSandbox = onStartSandbox,
+                        onStartDevTestTrack = onStartDevTestTrack,
+                        onOpenMapsDlc = {
+                            assetsFilter = AssetPackCategory.MAPS
+                            activeTab = SettingsTab.ASSETS
+                        },
                         onLockDevMode = {
                             onLockDevMode()
                             activeTab = SettingsTab.GENERAL

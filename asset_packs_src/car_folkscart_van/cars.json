@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "folkscart_van",
+      "style": "van",
+      "lengthM": 4.46,
+      "widthM": 1.92,
+      "chassisHeightM": 0.62,
+      "groundClearanceM": 0.25,
+      "cabinHeightM": 0.68,
+      "cabinLengthRatio": 0.74,
+      "cabinOffsetZRatio": -0.05,
+      "hoodLengthRatio": 0.14,
+      "wheelRadiusM": 0.34,
+      "wheelWidthM": 0.22,
+      "wheelbaseRatio": 0.62,
+      "hasRearWing": false,
+      "hasRoofRack": true,
+      "hasBullBar": false,
+      "hasLightBar": false
+    }
+  ]
+}

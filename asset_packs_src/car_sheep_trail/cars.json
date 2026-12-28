@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "sheep_trail",
+      "style": "offroad_4x4",
+      "lengthM": 4.36,
+      "widthM": 1.96,
+      "chassisHeightM": 0.54,
+      "groundClearanceM": 0.36,
+      "cabinHeightM": 0.56,
+      "cabinLengthRatio": 0.50,
+      "cabinOffsetZRatio": -0.08,
+      "hoodLengthRatio": 0.30,
+      "wheelRadiusM": 0.41,
+      "wheelWidthM": 0.26,
+      "wheelbaseRatio": 0.60,
+      "hasRearWing": false,
+      "hasRoofRack": true,
+      "hasBullBar": true,
+      "hasLightBar": false
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "polvec",
+      "style": "interceptor",
+      "lengthM": 4.38,
+      "widthM": 1.90,
+      "chassisHeightM": 0.42,
+      "groundClearanceM": 0.22,
+      "cabinHeightM": 0.39,
+      "cabinLengthRatio": 0.42,
+      "cabinOffsetZRatio": -0.03,
+      "hoodLengthRatio": 0.34,
+      "wheelRadiusM": 0.34,
+      "wheelWidthM": 0.24,
+      "wheelbaseRatio": 0.62,
+      "hasRearWing": true,
+      "hasRoofRack": false,
+      "hasBullBar": false,
+      "hasLightBar": true
+    }
+  ]
+}

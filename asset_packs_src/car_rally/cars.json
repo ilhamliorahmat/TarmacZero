@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "rally",
+      "style": "hatchback",
+      "lengthM": 4.10,
+      "widthM": 1.88,
+      "chassisHeightM": 0.42,
+      "groundClearanceM": 0.28,
+      "cabinHeightM": 0.45,
+      "cabinLengthRatio": 0.50,
+      "cabinOffsetZRatio": -0.06,
+      "hoodLengthRatio": 0.30,
+      "wheelRadiusM": 0.35,
+      "wheelWidthM": 0.24,
+      "wheelbaseRatio": 0.62,
+      "hasRearWing": true,
+      "hasRoofRack": false,
+      "hasBullBar": false,
+      "hasLightBar": false
+    }
+  ]
+}

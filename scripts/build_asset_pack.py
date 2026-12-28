@@ -52,6 +52,8 @@ def read_pack_meta(pack_dir: Path, pack_id: str) -> dict[str, str]:
         "name": default_name,
         "version": "1.0.0",
         "description": "",
+        "category": "data",
+        "minAppVersion": "",
     }
     if meta_path.is_file():
         data = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -61,6 +63,10 @@ def read_pack_meta(pack_dir: Path, pack_id: str) -> dict[str, str]:
             meta["version"] = data["version"].strip()[:32]
         if isinstance(data.get("description"), str):
             meta["description"] = data["description"].strip()[:240]
+        if isinstance(data.get("category"), str) and data["category"].strip():
+            meta["category"] = data["category"].strip().lower()[:24]
+        if isinstance(data.get("minAppVersion"), str):
+            meta["minAppVersion"] = data["minAppVersion"].strip()[:32]
     return meta
 
 
@@ -183,10 +189,12 @@ def render_manifest(pack_entries: list[dict[str, Any]], base_url: str, updated_a
             "name": entry["name"],
             "version": entry["version"],
             "description": entry["description"],
+            "category": entry.get("category", "data"),
+            "minAppVersion": entry.get("minAppVersion", ""),
             "parts": parts,
         })
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "updatedAt": updated_at,
         "packs": packs,
     }

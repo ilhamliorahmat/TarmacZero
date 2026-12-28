@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 2,
+  "maps": [
+    {
+      "id": "jakarta",
+      "numericId": 8,
+      "displayName": "Jakarta",
+      "targetLengthM": 12000,
+      "roadHalfWidth": 6.0,
+      "hasHills": false,
+      "skipEmbankments": false,
+      "seed": 606,
+      "defaultSlopePct": 24,
+      "biome": "jakarta",
+      "weather": "night_rain",
+      "elevation": {
+        "kind": "flat",
+        "baseOffset": 0,
+        "minElev": 0
+      },
+      "rawPts": [
+        [-0.40, -0.82], [0.06, -0.88], [0.40, -0.78], [0.46, -0.44],
+        [0.24, -0.26], [0.48, -0.02], [0.46, 0.42], [0.32, 0.80],
+        [-0.04, 0.88], [-0.36, 0.78], [-0.44, 0.36], [-0.44, -0.10],
+        [-0.44, -0.50]
+      ],
+      "surfaceZones": [
+        { "t0": 0.00, "t1": 0.28, "surface": "city_asphalt" },
+        { "t0": 0.28, "t1": 0.44, "surface": "busway_asphalt" },
+        { "t0": 0.44, "t1": 1.00, "surface": "city_asphalt" }
+      ],
+      "shortcuts": [
+        { "tA": 0.12, "tB": 0.24, "surface": "concrete", "label": "JALAN TIKUS" },
+        { "tA": 0.48, "tB": 0.60, "surface": "concrete", "label": "UNDERPASS CUT" },
+        { "tA": 0.63, "tB": 0.72, "surface": "concrete", "label": "SERVICE ALLEY" }
+      ],
+      "jump": {
+        "launchStartT": 0.760,
+        "gapStartT": 0.777,
+        "gapEndT": 0.793,
+        "landEndT": 0.810,
+        "launchPeakY": 13.0,
+        "landCatchY": 11.5,
+        "airApexAddY": 8.5,
+        "waterY": null,
+        "channelHalfWidth": 42,
+        "channelPerpHalf": 240,
+        "badge": "FLYOVER JUMP!",
+        "pierColor": "#334155",
+        "pierDepth": 18,
+        "style": "flyover_road"
+      },
+      "props": [
+        { "type": "monas", "count": 1, "worldX": -48, "worldZ": -477, "label": "Monas" },
+        { "type": "bundaran_hi", "count": 1, "worldX": 143, "worldZ": -1239, "label": "Bundaran HI" },
+        { "type": "skyscrapers", "count": 78, "minOffset": 34, "maxOffset": 150 },
+        { "type": "streetlights", "count": 100, "minOffset": 9, "maxOffset": 11 },
+        { "type": "gantry_sign", "count": 1, "tPos": 0.08, "label": "SUDIRMAN" },
+        { "type": "gantry_sign", "count": 1, "tPos": 0.34, "label": "TRANSJAKARTA" },
+        { "type": "gantry_sign", "count": 1, "tPos": 0.68, "label": "SENAYAN" }
+      ]
+    }
+  ]
+}

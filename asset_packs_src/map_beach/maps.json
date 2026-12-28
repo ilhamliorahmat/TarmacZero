@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 2,
+  "maps": [
+    {
+      "id": "beach",
+      "numericId": 3,
+      "displayName": "Beach",
+      "targetLengthM": 12000,
+      "roadHalfWidth": 6.0,
+      "hasHills": true,
+      "skipEmbankments": false,
+      "seed": 505,
+      "defaultSlopePct": 24,
+      "biome": "beach",
+      "weather": "spray",
+      "hasEastOcean": true,
+      "elevation": {
+        "kind": "beach",
+        "baseOffset": 0,
+        "minElev": 0
+      },
+      "rawPts": [
+        [-0.24, -0.88], [0.16, -0.92], [0.48, -0.72], [0.48, -0.18],
+        [0.48, 0.36], [0.46, 0.78], [0.14, 0.92], [-0.20, 0.80],
+        [-0.44, 0.56], [-0.24, 0.26], [-0.50, 0.06], [-0.46, -0.28],
+        [-0.20, -0.36], [-0.44, -0.60]
+      ],
+      "surfaceZones": [
+        { "t0": 0.00, "t1": 0.16, "surface": "coastal_asphalt" },
+        { "t0": 0.16, "t1": 0.25, "surface": "boardwalk" },
+        { "t0": 0.25, "t1": 0.68, "surface": "coastal_asphalt" },
+        { "t0": 0.68, "t1": 0.78, "surface": "boardwalk" },
+        { "t0": 0.78, "t1": 1.00, "surface": "coastal_asphalt" }
+      ],
+      "shortcuts": [
+        { "tA": 0.02, "tB": 0.13, "surface": "wet_sand", "label": "DUNE SAND CUT" },
+        { "tA": 0.34, "tB": 0.46, "surface": "wet_sand", "label": "WET SAND CUT" },
+        { "tA": 0.52, "tB": 0.64, "surface": "wet_sand", "label": "COVE SHORE CUT" }
+      ],
+      "jump": {
+        "launchStartT": 0.170,
+        "gapStartT": 0.187,
+        "gapEndT": 0.203,
+        "landEndT": 0.220,
+        "launchPeakY": 11.5,
+        "landCatchY": 10.0,
+        "airApexAddY": 8.2,
+        "waterY": -4.5,
+        "channelHalfWidth": 78,
+        "channelPerpHalf": 600,
+        "badge": "COVE JUMP!",
+        "pierColor": "#8c6239",
+        "pierDepth": 16,
+        "style": "cove_ocean"
+      },
+      "props": [
+        { "type": "palms", "count": 120, "minOffset": 28, "maxOffset": 120 },
+        { "type": "rocks", "count": 50, "minOffset": 30, "maxOffset": 115 },
+        { "type": "beach_umbrellas", "count": 48, "minOffset": 26, "maxOffset": 85 },
+        { "type": "lifeguard_towers", "count": 12, "minOffset": 32, "maxOffset": 72 }
+      ]
+    }
+  ]
+}

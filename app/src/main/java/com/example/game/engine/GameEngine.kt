@@ -2,6 +2,8 @@ package com.example.game.engine
 
 import android.content.Context
 import android.net.Uri
+import com.example.game.assets.AssetCatalogSnapshot
+import com.example.game.assets.AssetPackCategory
 import com.example.game.assets.AssetPackManager
 import com.example.game.assets.AssetSettings
 import com.example.game.assets.AssetSyncState
@@ -9,14 +11,17 @@ import com.example.game.assets.AudioCue
 import com.example.game.assets.AudioSettings
 import com.example.game.assets.InstalledAssetPack
 import com.example.game.assets.LoadedAssetSnapshot
+import com.example.game.assets.RemotePackCatalogEntry
 import com.example.game.assets.SoundManager
 import com.example.game.data.PlayerProgressRepository
 import com.example.game.input.InputManager
 import com.example.game.input.SensorSteeringController
 import com.example.game.model.CarCatalog
+import com.example.game.model.ProceduralCarBlueprints
 import com.example.game.model.CarPalettes
 import com.example.game.model.CarRenderState
 import com.example.game.model.CarUpgradeType
+import com.example.game.model.TrackRecipe
 import com.example.game.model.ControlInput
 import com.example.game.model.ControlScheme
 import com.example.game.model.ControlSettings
@@ -35,7 +40,6 @@ import com.example.game.model.ScreenRoute
 import com.example.game.model.TelemetrySnapshot
 import com.example.game.model.TrackBiome
 import com.example.game.model.TrackId
-import com.example.game.model.UpgradeType
 import com.example.game.net.LanPacket
 import com.example.game.net.LanSessionManager
 import com.example.game.physics.CarAiController
@@ -43,6 +47,7 @@ import com.example.game.physics.CarPhysicsState
 import com.example.game.physics.CarSkinHull
 import com.example.game.physics.VehiclePhysics
 import com.example.game.physics.VehicleTuning
+import com.example.game.render.ProceduralCarBuilder
 import com.example.game.render.RendererTelemetrySample
 import com.example.game.security.DevModeVerifier
 import com.example.game.track.TrackDefinition
@@ -92,8 +97,16 @@ class GameEngine(context: Context) {
     private val _assetSyncState = MutableStateFlow<AssetSyncState>(AssetSyncState.Idle)
     val assetSyncState: StateFlow<AssetSyncState> = _assetSyncState.asStateFlow()
 
+    private val _remoteCatalog = MutableStateFlow<AssetCatalogSnapshot?>(null)
+    val remoteCatalog: StateFlow<AssetCatalogSnapshot?> = _remoteCatalog.asStateFlow()
+
+    private val _hasAssetUpdates = MutableStateFlow(false)
+    val hasAssetUpdates: StateFlow<Boolean> = _hasAssetUpdates.asStateFlow()
+
     @Volatile private var loadedAssetSnapshot: LoadedAssetSnapshot = LoadedAssetSnapshot.EMPTY
+    @Volatile private var cachedSkinHulls: Map<String, CarSkinHull> = emptyMap()
     @Volatile private var lastLoadedEnabledPackKey: String? = null
+    @Volatile private var startupCatalogChecked: Boolean = false
     @Volatile private var lastCountdownBeepInt: Int = -1
     @Volatile private var lastLocalLapSound: Int = 1
 
@@ -106,6 +119,12 @@ class GameEngine(context: Context) {
     val garagePreviewCarId: StateFlow<String> = _garagePreviewCarId.asStateFlow()
     private val _loadedPackCarIds = MutableStateFlow<Set<String>>(emptySet())
     val loadedPackCarIds: StateFlow<Set<String>> = _loadedPackCarIds.asStateFlow()
+    private val _loadedPackMapIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadedPackMapIds: StateFlow<Set<String>> = _loadedPackMapIds.asStateFlow()
+    private val _mapRecipesById = MutableStateFlow<Map<String, TrackRecipe>>(emptyMap())
+    val mapRecipesById: StateFlow<Map<String, TrackRecipe>> = _mapRecipesById.asStateFlow()
+    private val _pendingAssetsFilter = MutableStateFlow<AssetPackCategory?>(null)
+    val pendingAssetsFilter: StateFlow<AssetPackCategory?> = _pendingAssetsFilter.asStateFlow()
     @Volatile private var garageDragging = false
     @Volatile private var garageAutoYaw = 30f
 
@@ -135,9 +154,10 @@ class GameEngine(context: Context) {
 
     // Simulation state (accessed on simulation loop or synchronized via simLock)
     private val simLock = Any()
-    private var activeTrack: TrackDefinition = TrackGenerator.getTrack(TrackId.SUNLINE_OVAL)
-    private var activeBiome: TrackBiome = TrackId.SUNLINE_OVAL.defaultBiome
-    private var activeTargetLaps: Int = TrackId.SUNLINE_OVAL.laps
+    private var activeTrack: TrackDefinition = TrackGenerator.getTrack(TrackId.HIGHLAND)
+    private var activeBiome: TrackBiome = TrackId.HIGHLAND.defaultBiome
+    private var activeTargetLaps: Int = TrackId.HIGHLAND.laps
+    private var activeSlopePct: Float? = null
     private var activeIsFreePlay: Boolean = false
     private val activeCars = mutableListOf<CarPhysicsState>()
     private val aiControllers = mutableMapOf<Int, CarAiController>()
@@ -166,6 +186,19 @@ class GameEngine(context: Context) {
                 if (lastLoadedEnabledPackKey != enabledKey) {
                     lastLoadedEnabledPackKey = enabledKey
                     refreshInstalledAssetsAsync(p.assetSettings.enabledPackIds)
+                }
+                if (!startupCatalogChecked) {
+                    startupCatalogChecked = true
+                    val hasSource = p.assetSettings.primaryManifestUrl.isNotBlank() ||
+                        p.assetSettings.mirrorManifestUrl.isNotBlank() ||
+                        com.example.BuildConfig.DEFAULT_FALLBACK_MANIFEST_URL.isNotBlank()
+                    if (hasSource) {
+                        checkAssetCatalog(
+                            primaryUrl = p.assetSettings.primaryManifestUrl,
+                            mirrorUrl = p.assetSettings.mirrorManifestUrl,
+                            silent = true
+                        )
+                    }
                 }
                 updateSensorLifecycle()
                 if (_screen.value == ScreenRoute.LAN_LOBBY) {
@@ -220,8 +253,9 @@ class GameEngine(context: Context) {
 
     private fun setupMenuPreviewCars() {
         synchronized(simLock) {
-            activeTrack = TrackGenerator.getTrack(TrackId.SUNLINE_OVAL)
-            activeBiome = TrackId.SUNLINE_OVAL.defaultBiome
+            activeTrack = TrackGenerator.getTrack(TrackId.HIGHLAND, loadedAssetSnapshot.mapRecipesById)
+            activeBiome = TrackId.HIGHLAND.defaultBiome
+            activeSlopePct = null
             activeCars.clear()
             aiControllers.clear()
             val p = _profile.value
@@ -268,6 +302,15 @@ class GameEngine(context: Context) {
         publishRenderSnapshot()
     }
 
+    fun openAssetsWithFilter(category: AssetPackCategory?) {
+        _pendingAssetsFilter.value = category
+        navigateTo(ScreenRoute.SETTINGS)
+    }
+
+    fun clearPendingAssetsFilter() {
+        _pendingAssetsFilter.value = null
+    }
+
     fun navigateTo(route: ScreenRoute) {
         if (route == ScreenRoute.GARAGE) {
             _garagePreviewCarId.value = _profile.value.activeCarSpec.id
@@ -293,11 +336,12 @@ class GameEngine(context: Context) {
     }
 
     fun startQuickRace() {
-        startSinglePlayerRace(TrackId.SUNLINE_OVAL, TrackId.SUNLINE_OVAL.defaultBiome)
+        startSinglePlayerRace(TrackId.HIGHLAND, TrackId.HIGHLAND.defaultBiome)
     }
 
     fun startFreePlayRace(trackId: TrackId, lapsOverride: Int = trackId.laps) {
         if (trackId.isSandbox || !_profile.value.isTrackUnlocked(trackId)) return
+        if (!trackId.isDataInstalled(_loadedPackMapIds.value)) return
         startSinglePlayerRace(
             trackId = trackId,
             biome = trackId.defaultBiome,
@@ -306,26 +350,42 @@ class GameEngine(context: Context) {
         )
     }
 
-    fun startSandboxTest(biome: TrackBiome = TrackId.SANDBOX_OVAL.defaultBiome) {
+    fun startDevTestTrack(
+        trackId: TrackId,
+        biome: TrackBiome = trackId.defaultBiome,
+        slopePct: Float = 24f
+    ) {
         if (!_profile.value.devModeUnlocked) return
-        startSinglePlayerRace(TrackId.SANDBOX_OVAL, biome)
+        if (!trackId.isDataInstalled(_loadedPackMapIds.value)) return
+        val effectiveBiome = if (trackId.isSandbox) biome else trackId.defaultBiome
+        startSinglePlayerRace(
+            trackId = trackId,
+            biome = effectiveBiome,
+            lapsOverride = if (trackId.isSandbox) 0 else 1,
+            isFreePlay = true,
+            slopePctOverride = if (trackId.isSandbox) null else slopePct.coerceIn(5f, 40f)
+        )
     }
 
     fun startSinglePlayerRace(
         trackId: TrackId,
         biome: TrackBiome = trackId.defaultBiome,
         lapsOverride: Int? = null,
-        isFreePlay: Boolean = false
+        isFreePlay: Boolean = false,
+        slopePctOverride: Float? = null
     ) {
         if (trackId.isSandbox && !_profile.value.devModeUnlocked) return
+        if (!trackId.isDataInstalled(_loadedPackMapIds.value)) return
         val effectiveBiome = if (trackId.isSandbox && _profile.value.devModeUnlocked) biome else trackId.defaultBiome
         val effectiveLaps = if (trackId.isSandbox) 0 else (lapsOverride ?: trackId.laps).coerceIn(1, 5)
+        val effectiveSlope = slopePctOverride?.coerceIn(5f, 40f)
         lanManager.leaveSession()
         val p = _profile.value
         synchronized(simLock) {
             isLanRace = false
             isLanHost = false
-            activeTrack = TrackGenerator.getTrack(trackId)
+            activeSlopePct = effectiveSlope
+            activeTrack = TrackGenerator.getTrack(trackId, loadedAssetSnapshot.mapRecipesById, effectiveSlope)
             activeBiome = effectiveBiome
             activeTargetLaps = effectiveLaps
             activeIsFreePlay = isFreePlay
@@ -360,15 +420,8 @@ class GameEngine(context: Context) {
                 for (i in 0 until 3) {
                     val (body, accent) = CarPalettes.aiColors[i]
                     val (aiSpec, aiTp) = aiMatches[i]
-                    val skill = when (trackId) {
-                        TrackId.SUNLINE_OVAL -> 0.90f + i * 0.035f
-                        TrackId.RIDGE_SWITCHBACK -> 0.88f + i * 0.04f
-                        TrackId.OUTBACK_CANYON -> 0.90f + i * 0.032f
-                        TrackId.HARBOR_COAST -> 0.91f + i * 0.030f
-                        TrackId.GLACIER_PASS -> 0.90f + i * 0.034f
-                        TrackId.GRAND_HORIZON -> 0.92f + i * 0.028f
-                        TrackId.SANDBOX_OVAL -> 0.92f
-                    }
+                    val baseSkill = 0.89f + (trackId.id.coerceIn(0, 8) * 0.004f)
+                    val skill = if (trackId.isSandbox) 0.92f else (baseSkill + i * 0.032f).coerceAtMost(0.99f)
                     val ai = CarPhysicsState(
                         id = i + 1,
                         name = CarPalettes.aiNames[i],
@@ -419,7 +472,8 @@ class GameEngine(context: Context) {
         synchronized(simLock) {
             isLanRace = true
             isLanHost = isHost
-            activeTrack = TrackGenerator.getTrack(trackId)
+            activeSlopePct = null
+            activeTrack = TrackGenerator.getTrack(trackId, loadedAssetSnapshot.mapRecipesById)
             activeBiome = trackId.defaultBiome
             activeTargetLaps = trackId.laps
             activeIsFreePlay = false
@@ -550,7 +604,8 @@ class GameEngine(context: Context) {
                 trackId = activeTrack.trackId,
                 biome = activeBiome,
                 lapsOverride = activeTargetLaps,
-                isFreePlay = activeIsFreePlay
+                isFreePlay = activeIsFreePlay,
+                slopePctOverride = activeSlopePct
             )
         }
     }
@@ -578,12 +633,6 @@ class GameEngine(context: Context) {
     fun updateDriverName(name: String) {
         scope.launch {
             repository.updateDriverName(name)
-        }
-    }
-
-    fun purchaseUpgrade(type: UpgradeType) {
-        scope.launch {
-            repository.purchaseUpgrade(type)
         }
     }
 
@@ -685,20 +734,143 @@ class GameEngine(context: Context) {
         }
     }
 
+    fun cancelAssetSync() {
+        assetPackManager.cancelCurrentOperation()
+    }
+
+    fun checkAssetCatalog(primaryUrl: String, mirrorUrl: String, silent: Boolean = false) {
+        if (!silent && _assetSyncState.value is AssetSyncState.Busy) return
+        if (!silent) {
+            _assetSyncState.value = AssetSyncState.Busy("Checking pack catalog...")
+        }
+        scope.launch(Dispatchers.IO) {
+            val result = assetPackManager.fetchCatalog(
+                currentAppVersion = com.example.BuildConfig.VERSION_NAME,
+                primaryUrl = primaryUrl,
+                mirrorUrl = mirrorUrl,
+                builtInFallbackUrl = com.example.BuildConfig.DEFAULT_FALLBACK_MANIFEST_URL,
+                onStatus = { msg ->
+                    if (!silent) {
+                        _assetSyncState.value = AssetSyncState.Busy(msg)
+                    }
+                }
+            )
+            result.fold(
+                onSuccess = { snapshot ->
+                    _remoteCatalog.value = snapshot
+                    _hasAssetUpdates.value = snapshot.hasUpdates
+                    if (!silent) {
+                        val updates = snapshot.entries.count { it.compatible && it.updateAvailable }
+                        val msg = when {
+                            snapshot.entries.isEmpty() -> "Catalog reachable (${snapshot.sourceLabel}). No packs published yet."
+                            updates > 0 -> "Found $updates pack update(s) from ${snapshot.sourceLabel}."
+                            else -> "Catalog checked (${snapshot.sourceLabel}). All compatible packs up to date."
+                        }
+                        _assetSyncState.value = AssetSyncState.Success(msg)
+                    }
+                },
+                onFailure = { err ->
+                    if (!silent) {
+                        _assetSyncState.value = AssetSyncState.Error(err.message ?: "Catalog check failed")
+                    }
+                }
+            )
+        }
+    }
+
+    fun installCatalogPack(packId: String) {
+        if (_assetSyncState.value is AssetSyncState.Busy) return
+        val catalog = _remoteCatalog.value ?: return
+        val item = catalog.entries.firstOrNull { it.entry.packId == packId } ?: return
+        _assetSyncState.value = AssetSyncState.Busy(
+            message = "Starting ${item.entry.name}...",
+            progress = 0f,
+            activePackId = packId
+        )
+        scope.launch(Dispatchers.IO) {
+            val result = assetPackManager.installSinglePack(
+                catalogEntry = item,
+                currentAppVersion = com.example.BuildConfig.VERSION_NAME
+            ) { msg, progress ->
+                _assetSyncState.value = AssetSyncState.Busy(
+                    message = msg,
+                    progress = progress,
+                    activePackId = packId
+                )
+            }
+            result.fold(
+                onSuccess = { pack ->
+                    val currentEnabled = _profile.value.assetSettings.enabledPackIds
+                    val nextEnabled = if (currentEnabled.isEmpty()) setOf(pack.packId) else currentEnabled + pack.packId
+                    val nextSettings = _profile.value.assetSettings.copy(enabledPackIds = nextEnabled)
+                    _profile.update { it.copy(assetSettings = nextSettings) }
+                    repository.updateAssetSettings(nextSettings)
+                    refreshInstalledAssetsSync(nextEnabled)
+                    updateCatalogEntryInstalled(pack)
+                    _assetSyncState.value = AssetSyncState.Success("Installed ${pack.name} v${pack.version}.")
+                },
+                onFailure = { err ->
+                    _assetSyncState.value = AssetSyncState.Error(err.message ?: "Install failed")
+                }
+            )
+        }
+    }
+    fun installBatchCatalogPacks(entries: List<RemotePackCatalogEntry>) {
+        if (_assetSyncState.value is AssetSyncState.Busy || entries.isEmpty()) return
+        val targets = entries.filter { it.compatible && it.updateAvailable }
+        if (targets.isEmpty()) return
+        _assetSyncState.value = AssetSyncState.Busy(
+            message = "Installing ${targets.size} pack(s)...",
+            progress = 0f
+        )
+        scope.launch(Dispatchers.IO) {
+            val result = assetPackManager.installBatchPacks(
+                catalogEntries = targets,
+                currentAppVersion = com.example.BuildConfig.VERSION_NAME
+            ) { msg, progress, activePackId ->
+                _assetSyncState.value = AssetSyncState.Busy(
+                    message = msg,
+                    progress = progress,
+                    activePackId = activePackId
+                )
+            }
+            result.fold(
+                onSuccess = { summary ->
+                    val targetIds = targets.map { it.entry.packId }.toSet()
+                    val currentEnabled = _profile.value.assetSettings.enabledPackIds
+                    val diskPacks = assetPackManager.listInstalledPacks(currentEnabled + targetIds)
+                    val newlyInstalled = diskPacks.filter { it.packId in targetIds }
+                    val nextEnabled = currentEnabled + newlyInstalled.map { it.packId }.toSet()
+                    val nextSettings = _profile.value.assetSettings.copy(enabledPackIds = nextEnabled)
+                    _profile.update { it.copy(assetSettings = nextSettings) }
+                    repository.updateAssetSettings(nextSettings)
+                    refreshInstalledAssetsSync(nextEnabled)
+                    newlyInstalled.forEach { updateCatalogEntryInstalled(it) }
+                    _assetSyncState.value = AssetSyncState.Success(summary)
+                },
+                onFailure = { err ->
+                    refreshInstalledAssetsSync()
+                    _assetSyncState.value = AssetSyncState.Error(err.message ?: "Batch install failed")
+                }
+            )
+        }
+    }
     fun syncAssetsFromRemote(primaryUrl: String, mirrorUrl: String) {
         if (_assetSyncState.value is AssetSyncState.Busy) return
-        _assetSyncState.value = AssetSyncState.Busy("Checking manifest...")
+        _assetSyncState.value = AssetSyncState.Busy("Checking catalog...", progress = null)
         scope.launch(Dispatchers.IO) {
             val result = assetPackManager.syncFromManifests(
+                currentAppVersion = com.example.BuildConfig.VERSION_NAME,
                 primaryUrl = primaryUrl,
                 mirrorUrl = mirrorUrl,
                 builtInFallbackUrl = com.example.BuildConfig.DEFAULT_FALLBACK_MANIFEST_URL
-            ) { msg ->
-                _assetSyncState.value = AssetSyncState.Busy(msg)
+            ) { msg, progress ->
+                _assetSyncState.value = AssetSyncState.Busy(msg, progress = progress)
             }
             result.fold(
                 onSuccess = { summary ->
                     refreshInstalledAssetsSync()
+                    checkAssetCatalog(primaryUrl, mirrorUrl, silent = true)
                     _assetSyncState.value = AssetSyncState.Success(summary)
                 },
                 onFailure = { err ->
@@ -706,6 +878,24 @@ class GameEngine(context: Context) {
                 }
             )
         }
+    }
+
+    private fun updateCatalogEntryInstalled(pack: InstalledAssetPack) {
+        val current = _remoteCatalog.value ?: return
+        val updatedEntries = current.entries.map { item ->
+            if (item.entry.packId == pack.packId) {
+                item.copy(
+                    installed = true,
+                    installedVersion = pack.version,
+                    updateAvailable = false
+                )
+            } else {
+                item
+            }
+        }
+        val next = current.copy(entries = updatedEntries)
+        _remoteCatalog.value = next
+        _hasAssetUpdates.value = next.hasUpdates
     }
 
     fun importAssetPackZip(uri: Uri) {
@@ -727,7 +917,7 @@ class GameEngine(context: Context) {
                     _profile.update { it.copy(assetSettings = nextAssetSettings) }
                     repository.updateAssetSettings(nextAssetSettings)
                     refreshInstalledAssetsSync()
-                    _assetSyncState.value = AssetSyncState.Success("Imported ${pack.name} (${pack.slotsFound.size} slot(s)).")
+                    _assetSyncState.value = AssetSyncState.Success("Imported ${pack.name} (${pack.slotsFound.size} item(s)).")
                 },
                 onFailure = { err ->
                     _assetSyncState.value = AssetSyncState.Error(err.message ?: "Import failed")
@@ -757,6 +947,19 @@ class GameEngine(context: Context) {
             _profile.update { it.copy(assetSettings = nextSettings) }
             repository.updateAssetSettings(nextSettings)
             refreshInstalledAssetsSync()
+            _remoteCatalog.value?.let { current ->
+                val updated = current.copy(
+                    entries = current.entries.map { item ->
+                        if (item.entry.packId == packId) {
+                            item.copy(installed = false, installedVersion = null, updateAvailable = true)
+                        } else {
+                            item
+                        }
+                    }
+                )
+                _remoteCatalog.value = updated
+                _hasAssetUpdates.value = updated.hasUpdates
+            }
             _assetSyncState.value = AssetSyncState.Success("Removed pack '$packId'.")
         }
     }
@@ -772,7 +975,16 @@ class GameEngine(context: Context) {
         val list = assetPackManager.listInstalledPacks(enabledIds)
         _installedPacks.value = list
         loadedAssetSnapshot = assetPackManager.loadActiveAssets(enabledIds)
+        val builtHulls = LinkedHashMap<String, CarSkinHull>()
+        for (car in CarCatalog.allCars) {
+            val bp = ProceduralCarBlueprints.forCar(car.id, loadedAssetSnapshot.carBlueprintsById)
+            builtHulls[car.id] = ProceduralCarBuilder.buildRaw(bp).hull
+        }
+        cachedSkinHulls = builtHulls
+        TrackGenerator.clearDlcCache()
         _loadedPackCarIds.value = loadedAssetSnapshot.loadedCarIds
+        _loadedPackMapIds.value = loadedAssetSnapshot.loadedMapIds
+        _mapRecipesById.value = loadedAssetSnapshot.mapRecipesById
         synchronized(simLock) {
             for (car in activeCars) {
                 car.skinHull = skinHullFor(car.skinId)
@@ -785,8 +997,9 @@ class GameEngine(context: Context) {
     }
 
     private fun skinHullFor(carId: String): CarSkinHull {
-        if (carId == CarCatalog.STARTER_CAR_ID) return CarSkinHull.STARTER_SKIN_HULL
-        return loadedAssetSnapshot.skinHullsById[carId] ?: CarSkinHull.STARTER_SKIN_HULL
+        cachedSkinHulls[carId]?.let { return it }
+        val bp = ProceduralCarBlueprints.forCar(carId, loadedAssetSnapshot.carBlueprintsById)
+        return ProceduralCarBuilder.buildRaw(bp).hull
     }
 
     fun unlockDevMode(code: String): Boolean {
@@ -836,7 +1049,8 @@ class GameEngine(context: Context) {
     fun rescanGamepad(): Boolean = inputManager.hasConnectedGamepad()
 
     fun hostLanLobby(trackId: TrackId) {
-        lanManager.startHost(_profile.value, trackId)
+        val safeTrack = if (trackId.isDataInstalled(_loadedPackMapIds.value)) trackId else TrackId.HIGHLAND
+        lanManager.startHost(_profile.value, safeTrack)
     }
 
     fun startLanDiscovery() {
@@ -1081,7 +1295,8 @@ class GameEngine(context: Context) {
             garageBodyColorArgb = p.bodyColorArgb,
             garageAccentColorArgb = p.accentColorArgb,
             menuTimeSec = menuTimeSec,
-            assets = loadedAssetSnapshot
+            assets = loadedAssetSnapshot,
+            slopePct = activeSlopePct
         )
     }
 
@@ -1194,6 +1409,10 @@ class GameEngine(context: Context) {
                 totalRaceMs = if (local != null && local.finished) local.finishTimeMs else totalRaceMsNow,
                 wrongWay = local?.wrongWay ?: false,
                 drifting = local?.drifting ?: false,
+                airborne = local?.airborne ?: false,
+                activeSurfaceLabel = local?.activeSurfaceLabel ?: "",
+                jumpBadge = local?.activeJumpBadge,
+                shortcutActive = local?.onShortcut ?: false,
                 inputMode = inputManager.inputMode.value,
                 controlScheme = inputManager.effectiveControlScheme(),
                 touchLayout = p.controls.touchLayout,

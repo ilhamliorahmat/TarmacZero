@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,7 +80,9 @@ fun LanLobbyScreen(
     onJoinDiscovered: (DiscoveredHost) -> Unit,
     onJoinManual: (ip: String, port: Int) -> Unit,
     onStartRace: () -> Unit,
-    onLeaveLobby: () -> Unit
+    onLeaveLobby: () -> Unit,
+    loadedPackMapIds: Set<String> = emptySet(),
+    onOpenMapsDlc: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -168,7 +171,7 @@ fun LanLobbyScreen(
                             }
                             TarmacPrimaryButton(
                                 text = "Host Lobby",
-                                onClick = { onHostLobby(TrackId.SUNLINE_OVAL) },
+                                onClick = { onHostLobby(TrackId.HIGHLAND) },
                                 icon = ImageVector.vectorResource(R.drawable.ic_wifi),
                                 modifier = Modifier.fillMaxWidth(),
                                 testTag = "lan_host_button"
@@ -356,15 +359,22 @@ fun LanLobbyScreen(
                                     }
                                 }
                                 Text("CIRCUIT", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     TrackId.careerTracks.forEach { t ->
+                                        val installed = t.isDataInstalled(loadedPackMapIds)
                                         val isSelected = lanState.selectedTrack == t
                                         TarmacSecondaryButton(
-                                            text = t.displayName.substringBefore(" "),
-                                            onClick = { onSelectTrack(t) },
-                                            enabled = lanState.role == LanRole.HOST,
+                                            text = if (installed) t.displayName else "${t.displayName} (DLC)",
+                                            onClick = {
+                                                if (installed) onSelectTrack(t) else onOpenMapsDlc()
+                                            },
+                                            enabled = lanState.role == LanRole.HOST || !installed,
                                             selected = isSelected,
-                                            modifier = Modifier.weight(1f),
                                             testTag = "lan_track_${t.id}"
                                         )
                                     }

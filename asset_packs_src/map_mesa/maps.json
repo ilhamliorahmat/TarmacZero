@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 2,
+  "maps": [
+    {
+      "id": "mesa",
+      "numericId": 1,
+      "displayName": "Mesa",
+      "targetLengthM": 12000,
+      "roadHalfWidth": 6.0,
+      "hasHills": true,
+      "skipEmbankments": false,
+      "seed": 88,
+      "defaultSlopePct": 24,
+      "biome": "mesa",
+      "weather": "dust",
+      "scenicBase": 32,
+      "scenicAmp": 80,
+      "elevation": {
+        "kind": "mesa",
+        "baseOffset": 0,
+        "minElev": 0
+      },
+      "rawPts": [
+        [-0.24, -0.84], [0.22, -0.90], [0.48, -0.56], [0.42, -0.12],
+        [0.28, 0.18], [0.46, 0.56], [0.24, 0.88], [0.10, 0.46],
+        [-0.02, 0.38], [-0.12, 0.52], [-0.20, 0.90], [-0.46, 0.58],
+        [-0.44, 0.18], [-0.14, -0.12], [-0.40, -0.26], [-0.44, -0.58]
+      ],
+      "surfaceZones": [
+        { "t0": 0.00, "t1": 0.24, "surface": "tarmacadam" },
+        { "t0": 0.24, "t1": 0.46, "surface": "gravel" },
+        { "t0": 0.46, "t1": 0.68, "surface": "tarmacadam" },
+        { "t0": 0.68, "t1": 0.86, "surface": "gravel" },
+        { "t0": 0.86, "t1": 1.00, "surface": "tarmacadam" }
+      ],
+      "shortcuts": [
+        { "tA": 0.44, "tB": 0.56, "surface": "gravel", "label": "CANYON CUT" },
+        { "tA": 0.68, "tB": 0.80, "surface": "gravel", "label": "MESA TRAIL" },
+        { "tA": 0.86, "tB": 0.96, "surface": "gravel", "label": "RIM BYPASS" }
+      ],
+      "props": [
+        { "type": "rocks", "count": 120, "minOffset": 28, "maxOffset": 135 },
+        { "type": "cacti", "count": 110, "minOffset": 28, "maxOffset": 120 }
+      ]
+    }
+  ]
+}

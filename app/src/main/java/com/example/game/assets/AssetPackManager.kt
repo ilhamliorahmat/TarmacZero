@@ -3,6 +3,8 @@ package com.example.game.assets
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.game.model.ProceduralCarBlueprint
+import com.example.game.model.TrackRecipe
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -11,16 +13,17 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
-import com.example.game.model.CarWheelAnchor
-import com.example.game.physics.CarSkinHull
 
 /**
- * Manages optional external asset packs stored under filesDir/asset_packs/<packId>/.
- * Supports HTTPS Primary -> Mirror manifest failover (with anti-bot HTML detection,
- * redirect downgrade blocking, SHA-256 verification, zip-slip checks, atomic staging)
- * plus zero-permission local .zip import via Storage Access Framework.
+ * Manages optional external data packs stored under filesDir/asset_packs/<packId>/.
+ * Supports lightweight JSON blueprints (cars.json, maps.json stub), tiling textures,
+ * and optional audio cues. Uses HTTPS manifest failover, per-part multi-origin failover,
+ * byte-level progress callbacks, cancellation, SHA-256 verification, zip-slip checks,
+ * atomic staging swaps, and SAF local .zip import.
  */
 class AssetPackManager(private val context: Context) {
 
@@ -28,6 +31,7 @@ class AssetPackManager(private val context: Context) {
     private val indexFile: File = File(rootDir, "installed_index.json")
     private val stagingRoot: File = File(context.cacheDir, "asset_staging").apply { mkdirs() }
     private val revisionCounter = AtomicInteger(1)
+    private val cancelRequested = AtomicBoolean(false)
     private val ioLock = Any()
 
     private data class StoredPackRecord(
@@ -36,8 +40,13 @@ class AssetPackManager(private val context: Context) {
         val version: String,
         val signature: String,
         val sizeBytes: Long,
-        val slotsFound: List<String>
+        val slotsFound: List<String>,
+        val category: AssetPackCategory = AssetPackCategory.DATA
     )
+
+    fun cancelCurrentOperation() {
+        cancelRequested.set(true)
+    }
 
     fun listInstalledPacks(enabledPackIds: Set<String>): List<InstalledAssetPack> {
         synchronized(ioLock) {
@@ -49,7 +58,8 @@ class AssetPackManager(private val context: Context) {
                     signature = rec.signature,
                     sizeBytes = rec.sizeBytes,
                     enabled = enabledPackIds.isEmpty() || enabledPackIds.contains(rec.packId),
-                    slotsFound = rec.slotsFound
+                    slotsFound = rec.slotsFound,
+                    category = rec.category
                 )
             }.sortedBy { it.name.lowercase(Locale.US) }
         }
@@ -67,6 +77,7 @@ class AssetPackManager(private val context: Context) {
     }
 
     fun importPackFromUri(uri: Uri, onStatus: (String) -> Unit = {}): Result<InstalledAssetPack> {
+        cancelRequested.set(false)
         return runCatching {
             onStatus("Reading local zip package...")
             val inferredId = inferPackIdFromUri(uri)
@@ -78,24 +89,22 @@ class AssetPackManager(private val context: Context) {
                     extractZipSafe(stream, stageDir, runningTotal = LongArray(1))
                 }
                 val meta = readOptionalPackMeta(stageDir, inferredId)
-                val finalPackId = meta.first
-                val packName = meta.second
-                val packVersion = meta.third
                 val normalizedStage = normalizeStageRoot(stageDir)
                 val slots = detectSlotsAndCues(normalizedStage)
                 if (slots.isEmpty()) {
                     throw IllegalArgumentException(
-                        "No supported assets found in zip (expected car_skin, wheel, tree, rock, pylon, grandstand, asphalt_tex, ground_tex, or audio cues)"
+                        "No supported data found in zip (expected cars.json, maps.json, asphalt_tex, ground_tex, or audio cues)"
                     )
                 }
-                val installedBytes = commitStagedPack(finalPackId, normalizedStage)
+                val installedBytes = commitStagedPack(meta.packId, normalizedStage)
                 val record = StoredPackRecord(
-                    packId = finalPackId,
-                    name = packName,
-                    version = packVersion,
-                    signature = "local:$packVersion:${System.currentTimeMillis()}",
+                    packId = meta.packId,
+                    name = meta.name,
+                    version = meta.version,
+                    signature = "local:${meta.version}:${System.currentTimeMillis()}",
                     sizeBytes = installedBytes,
-                    slotsFound = slots
+                    slotsFound = slots,
+                    category = meta.category
                 )
                 upsertIndexRecord(record)
                 InstalledAssetPack(
@@ -105,7 +114,8 @@ class AssetPackManager(private val context: Context) {
                     signature = record.signature,
                     sizeBytes = record.sizeBytes,
                     enabled = true,
-                    slotsFound = record.slotsFound
+                    slotsFound = record.slotsFound,
+                    category = record.category
                 )
             } finally {
                 stageDir.deleteRecursively()
@@ -113,12 +123,14 @@ class AssetPackManager(private val context: Context) {
         }
     }
 
-    fun syncFromManifests(
+    fun fetchCatalog(
+        currentAppVersion: String,
         primaryUrl: String,
         mirrorUrl: String,
         builtInFallbackUrl: String = "",
-        onStatus: (String) -> Unit
-    ): Result<String> {
+        onStatus: (String) -> Unit = {}
+    ): Result<AssetCatalogSnapshot> {
+        cancelRequested.set(false)
         val candidates = buildManifestCandidates(primaryUrl, mirrorUrl, builtInFallbackUrl)
         if (candidates.isEmpty()) {
             return Result.failure(IllegalArgumentException("Enter a manifest HTTPS URL first"))
@@ -129,88 +141,285 @@ class AssetPackManager(private val context: Context) {
             }
         }
 
+        val allOrigins = candidates.mapNotNull { (_, url) -> originBaseUrl(url) }.distinct()
         val errors = mutableListOf<String>()
+
         for ((hostLabel, manifestUrl) in candidates) {
+            checkCancelled()
             try {
-                onStatus("Checking $hostLabel manifest...")
+                onStatus("Checking $hostLabel catalog...")
                 val manifestBytes = downloadBytesHttps(
                     startUrl = manifestUrl,
                     maxBytes = AssetSecurity.MAX_MANIFEST_BYTES,
-                    expectZip = false
+                    expectZip = false,
+                    onProgress = { _, _ -> }
                 )
                 val manifest = AssetSecurity.parseManifestJson(String(manifestBytes, Charsets.UTF_8))
-                if (manifest.packs.isEmpty()) {
-                    return Result.success("Manifest reachable. No asset packs published yet.")
-                }
-
-                val existingMap = synchronized(ioLock) { readIndex().associateBy { it.packId } }
-                var downloadedCount = 0
-                var upToDateCount = 0
-
-                for (entry in manifest.packs) {
-                    val existing = existingMap[entry.packId]
-                    if (existing != null &&
-                        existing.signature == entry.combinedSignature &&
-                        File(rootDir, entry.packId).isDirectory
-                    ) {
-                        upToDateCount++
-                        continue
+                val installedMap = synchronized(ioLock) { readIndex().associateBy { it.packId } }
+                val primaryOrigin = originBaseUrl(manifestUrl)
+                val orderedOrigins = buildList {
+                    if (primaryOrigin != null) add(primaryOrigin)
+                    for (origin in allOrigins) {
+                        if (origin != primaryOrigin) add(origin)
                     }
-
-                    onStatus("Downloading ${entry.name} (${entry.parts.size} part${if (entry.parts.size > 1) "s" else ""})...")
-                    installRemotePack(entry, onStatus)
-                    downloadedCount++
                 }
 
-                val summary = when {
-                    downloadedCount > 0 -> "Installed/updated $downloadedCount pack(s) from $hostLabel ($upToDateCount up to date)."
-                    else -> "All $upToDateCount pack(s) are already up to date."
+                val entries = manifest.packs.map { entry ->
+                    val installedRec = installedMap[entry.packId]
+                    val installedOnDisk = installedRec != null && File(rootDir, entry.packId).isDirectory
+                    val compatible = AssetSecurity.isAppVersionCompatible(currentAppVersion, entry.minAppVersion)
+                    val updateAvailable = !installedOnDisk || installedRec.signature != entry.combinedSignature
+                    RemotePackCatalogEntry(
+                        entry = entry,
+                        originBaseUrls = orderedOrigins,
+                        compatible = compatible,
+                        installedVersion = if (installedOnDisk) installedRec.version else null,
+                        installed = installedOnDisk,
+                        updateAvailable = updateAvailable
+                    )
                 }
-                return Result.success(summary)
+
+                return Result.success(
+                    AssetCatalogSnapshot(
+                        sourceLabel = hostLabel,
+                        entries = entries,
+                        allOriginBaseUrls = orderedOrigins,
+                        updatedAt = manifest.updatedAt
+                    )
+                )
+            } catch (ce: CancellationException) {
+                return Result.failure(ce)
             } catch (e: Exception) {
                 val msg = e.message ?: e.javaClass.simpleName
-                Log.w(TAG, "Asset sync failed via $hostLabel ($manifestUrl): $msg")
+                Log.w(TAG, "Catalog fetch failed via $hostLabel ($manifestUrl): $msg")
                 errors.add("$hostLabel: $msg")
             }
         }
-
         return Result.failure(IllegalStateException(errors.joinToString(" | ")))
     }
 
+    fun installSinglePack(
+        catalogEntry: RemotePackCatalogEntry,
+        currentAppVersion: String,
+        onProgress: (String, Float?) -> Unit
+    ): Result<InstalledAssetPack> {
+        cancelRequested.set(false)
+        return runCatching {
+            val entry = catalogEntry.entry
+            if (!AssetSecurity.isAppVersionCompatible(currentAppVersion, entry.minAppVersion)) {
+                throw IllegalStateException("Requires app version ${entry.minAppVersion} or newer")
+            }
+            val stageDir = createFreshStagingDir(entry.packId)
+            try {
+                val runningTotal = LongArray(1)
+                val totalExpectedBytes = entry.totalSizeBytes.coerceAtLeast(0L)
+                var completedBytes = 0L
+
+                entry.parts.forEachIndexed { index, part ->
+                    checkCancelled()
+                    val partFile = File(stageDir, "_part_${index}_${part.filename}")
+                    val partUrls = buildPartFailoverUrls(part, catalogEntry.originBaseUrls)
+                    var downloaded = false
+                    var lastErr: Exception? = null
+
+                    for ((attemptIdx, url) in partUrls.withIndex()) {
+                        checkCancelled()
+                        val label = if (attemptIdx == 0) "part ${index + 1}/${entry.parts.size}" else "mirror ${attemptIdx + 1}"
+                        onProgress(
+                            "Downloading ${entry.name} ($label)...",
+                            if (totalExpectedBytes > 0L) (completedBytes.toFloat() / totalExpectedBytes.toFloat()).coerceIn(0f, 1f) else null
+                        )
+                        try {
+                            downloadFileHttps(
+                                startUrl = url,
+                                target = partFile,
+                                maxBytes = AssetSecurity.MAX_PART_BYTES,
+                                expectZip = true
+                            ) { readNow, partLen ->
+                                val denom = if (totalExpectedBytes > 0L) totalExpectedBytes else partLen
+                                if (denom > 0L) {
+                                    val frac = ((completedBytes + readNow).toFloat() / denom.toFloat()).coerceIn(0f, 1f)
+                                    onProgress("Downloading ${entry.name} ($label)...", frac)
+                                }
+                            }
+                            val actualSha = AssetSecurity.sha256Hex(partFile)
+                            if (!actualSha.equals(part.sha256, ignoreCase = true)) {
+                                throw SecurityException("SHA-256 mismatch on ${part.filename}")
+                            }
+                            if (part.sizeBytes > 0L && partFile.length() != part.sizeBytes) {
+                                throw SecurityException("Unexpected file size on ${part.filename}")
+                            }
+                            downloaded = true
+                            break
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
+                            partFile.delete()
+                            lastErr = e
+                            Log.w(TAG, "Part failover for ${part.filename} via $url failed: ${e.message}")
+                        }
+                    }
+
+                    if (!downloaded) {
+                        throw lastErr ?: IllegalStateException("Failed downloading ${part.filename}")
+                    }
+
+                    completedBytes += if (part.sizeBytes > 0L) part.sizeBytes else partFile.length()
+                    onProgress("Extracting ${entry.name}...", null)
+                    partFile.inputStream().use { stream ->
+                        extractZipSafe(stream, stageDir, runningTotal)
+                    }
+                    partFile.delete()
+                }
+
+                val normalizedStage = normalizeStageRoot(stageDir)
+                val slots = detectSlotsAndCues(normalizedStage)
+                val sizeBytes = commitStagedPack(entry.packId, normalizedStage)
+                val record = StoredPackRecord(
+                    packId = entry.packId,
+                    name = entry.name,
+                    version = entry.version,
+                    signature = entry.combinedSignature,
+                    sizeBytes = sizeBytes,
+                    slotsFound = slots,
+                    category = entry.category
+                )
+                upsertIndexRecord(record)
+                InstalledAssetPack(
+                    packId = record.packId,
+                    name = record.name,
+                    version = record.version,
+                    signature = record.signature,
+                    sizeBytes = record.sizeBytes,
+                    enabled = true,
+                    slotsFound = record.slotsFound,
+                    category = record.category
+                )
+            } finally {
+                stageDir.deleteRecursively()
+            }
+        }
+    }
+
+    fun installBatchPacks(
+        catalogEntries: List<RemotePackCatalogEntry>,
+        currentAppVersion: String,
+        onProgress: (String, Float?, String?) -> Unit
+    ): Result<String> {
+        cancelRequested.set(false)
+        val targets = catalogEntries.filter { it.compatible && it.updateAvailable }
+        if (targets.isEmpty()) {
+            return Result.success("All selected packs are already up to date.")
+        }
+        var installedCount = 0
+        for ((idx, item) in targets.withIndex()) {
+            if (cancelRequested.get()) {
+                return Result.failure(CancellationException("Download cancelled"))
+            }
+            val packBase = idx.toFloat() / targets.size.toFloat()
+            val packSpan = 1f / targets.size.toFloat()
+            val res = installSinglePack(item, currentAppVersion) { msg, frac ->
+                val totalFrac = if (frac != null) {
+                    (packBase + frac.coerceIn(0f, 1f) * packSpan).coerceIn(0f, 1f)
+                } else {
+                    packBase.coerceIn(0f, 1f)
+                }
+                onProgress("(${idx + 1}/${targets.size}) $msg", totalFrac, item.entry.packId)
+            }
+            res.getOrElse { return Result.failure(it) }
+            installedCount++
+        }
+        return Result.success("Installed $installedCount pack(s).")
+    }
+
+    fun syncFromManifests(
+        currentAppVersion: String,
+        primaryUrl: String,
+        mirrorUrl: String,
+        builtInFallbackUrl: String = "",
+        onProgress: (String, Float?) -> Unit
+    ): Result<String> {
+        val catalogResult = fetchCatalog(
+            currentAppVersion = currentAppVersion,
+            primaryUrl = primaryUrl,
+            mirrorUrl = mirrorUrl,
+            builtInFallbackUrl = builtInFallbackUrl,
+            onStatus = { onProgress(it, null) }
+        )
+        val catalog = catalogResult.getOrElse { return Result.failure(it) }
+        if (catalog.entries.isEmpty()) {
+            return Result.success("Catalog reachable. No data packs published yet.")
+        }
+
+        var downloadedCount = 0
+        var upToDateCount = 0
+        var skippedIncompatible = 0
+
+        for (item in catalog.entries) {
+            if (!item.compatible) {
+                skippedIncompatible++
+                continue
+            }
+            if (!item.updateAvailable) {
+                upToDateCount++
+                continue
+            }
+            val installRes = installSinglePack(item, currentAppVersion, onProgress)
+            installRes.getOrElse { return Result.failure(it) }
+            downloadedCount++
+        }
+
+        val summary = buildString {
+            when {
+                downloadedCount > 0 -> append("Installed/updated $downloadedCount pack(s) from ${catalog.sourceLabel} ($upToDateCount up to date).")
+                else -> append("All $upToDateCount compatible pack(s) are up to date.")
+            }
+            if (skippedIncompatible > 0) {
+                append(" Skipped $skippedIncompatible pack(s) requiring a newer app version.")
+            }
+        }
+        return Result.success(summary)
+    }
+
     fun loadActiveAssets(enabledPackIds: Set<String>): LoadedAssetSnapshot {
-        val meshes = LinkedHashMap<AssetSlot, CpuMeshData>()
         val textures = LinkedHashMap<AssetSlot, ByteArray>()
-        val carMeshesById = LinkedHashMap<String, CpuMeshData>()
-        val wheelMeshesById = LinkedHashMap<String, CpuMeshData>()
-        val wheelAnchorsById = LinkedHashMap<String, List<CarWheelAnchor>>()
-        val skinHullsById = LinkedHashMap<String, CarSkinHull>()
+        val carBlueprints = LinkedHashMap<String, ProceduralCarBlueprint>()
+        val mapRecipes = LinkedHashMap<String, TrackRecipe>()
+
         val packs = synchronized(ioLock) {
             readIndex().filter { enabledPackIds.isEmpty() || enabledPackIds.contains(it.packId) }
         }
         val activeDirs = packs.map { File(rootDir, it.packId) }.filter { it.isDirectory }
         if (activeDirs.isEmpty()) {
-            return LoadedAssetSnapshot(revisionCounter.incrementAndGet(), emptyMap(), emptyMap())
+            return LoadedAssetSnapshot(revisionCounter.incrementAndGet(), emptyMap(), emptyMap(), emptyMap())
         }
 
         for (dir in activeDirs) {
             val files = collectFilesRecursive(dir)
-            loadMultiCarsFromPack(dir, carMeshesById, wheelMeshesById, wheelAnchorsById, skinHullsById)
-            for (slot in MODEL_SLOTS) {
-                if (meshes.containsKey(slot)) continue
-                val meshFile = findSlotFile(files, slot.key, MODEL_EXTENSIONS) ?: continue
-                val loaded = try {
-                    val raw = when (meshFile.extension.lowercase(Locale.US)) {
-                        "glb" -> GlbLoader.parseFile(meshFile)
-                        "obj" -> ObjLoader.parseFile(meshFile)
-                        else -> null
+            val carsFile = files.firstOrNull { it.name.equals("cars.json", ignoreCase = true) }
+            if (carsFile != null && carsFile.length() in 1L..AssetSecurity.MAX_MANIFEST_BYTES) {
+                try {
+                    val parsed = AssetSecurity.parseCarBlueprintsJson(carsFile.readText(Charsets.UTF_8))
+                    for ((carId, bp) in parsed) {
+                        if (!carBlueprints.containsKey(carId)) {
+                            carBlueprints[carId] = bp
+                        }
                     }
-                    raw?.let { MeshNormalizer.normalizeForSlot(it, slot) }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed loading mesh ${meshFile.name} for $slot: ${e.message}")
-                    null
+                    Log.w(TAG, "Failed parsing cars.json in ${dir.name}: ${e.message}")
                 }
-                if (loaded != null) {
-                    meshes[slot] = loaded
+            }
+            val mapsFile = files.firstOrNull { it.name.equals("maps.json", ignoreCase = true) }
+            if (mapsFile != null && mapsFile.length() in 1L..AssetSecurity.MAX_MANIFEST_BYTES) {
+                try {
+                    val parsedMaps = AssetSecurity.parseMapRecipesJson(mapsFile.readText(Charsets.UTF_8))
+                    for ((mapId, recipe) in parsedMaps) {
+                        if (!mapRecipes.containsKey(mapId)) {
+                            mapRecipes[mapId] = recipe
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed parsing maps.json in ${dir.name}: ${e.message}")
                 }
             }
             for (slot in TEXTURE_SLOTS) {
@@ -227,99 +436,10 @@ class AssetPackManager(private val context: Context) {
         }
         return LoadedAssetSnapshot(
             revision = revisionCounter.incrementAndGet(),
-            meshes = meshes,
             textures = textures,
-            carMeshesById = carMeshesById,
-            wheelMeshesById = wheelMeshesById,
-            wheelAnchorsById = wheelAnchorsById,
-            skinHullsById = skinHullsById
+            carBlueprintsById = carBlueprints,
+            mapRecipesById = mapRecipes
         )
-    }
-
-    private fun loadMultiCarsFromPack(
-        packDir: File,
-        carMeshesById: MutableMap<String, CpuMeshData>,
-        wheelMeshesById: MutableMap<String, CpuMeshData>,
-        wheelAnchorsById: MutableMap<String, List<CarWheelAnchor>>,
-        skinHullsById: MutableMap<String, CarSkinHull>
-    ) {
-        val metaFile = File(packDir, "pack.json")
-        if (!metaFile.isFile || metaFile.length() > 128 * 1024L) return
-        try {
-            val obj = MiniJson.parseObject(metaFile.readText(Charsets.UTF_8))
-            val cars = obj["cars"] as? List<*> ?: return
-            for (rawCar in cars) {
-                val cObj = rawCar as? Map<*, *> ?: continue
-                val carId = (cObj["carId"] as? String)?.trim()?.lowercase(Locale.US).orEmpty()
-                if (!AssetSecurity.isSafePackId(carId) || carMeshesById.containsKey(carId)) continue
-                val bodyName = (cObj["bodyFile"] as? String)?.trim().orEmpty()
-                val wheelName = (cObj["wheelFile"] as? String)?.trim().orEmpty()
-                if (!AssetSecurity.isValidRelativeZipPath(bodyName)) continue
-                val bodyFile = File(packDir, bodyName)
-                if (!bodyFile.isFile) continue
-                try {
-                    carMeshesById[carId] = GlbLoader.parseFile(bodyFile)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed loading car body $bodyName for $carId: ${e.message}")
-                    continue
-                }
-                if (wheelName.isNotEmpty() && AssetSecurity.isValidRelativeZipPath(wheelName)) {
-                    val wheelFile = File(packDir, wheelName)
-                    if (wheelFile.isFile) {
-                        try {
-                            wheelMeshesById[carId] = GlbLoader.parseFile(wheelFile)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Failed loading wheel $wheelName for $carId: ${e.message}")
-                        }
-                    }
-                }
-                val anchorsRaw = cObj["wheelAnchors"] as? List<*>
-                if (anchorsRaw != null && anchorsRaw.size == 4) {
-                    val parsedAnchors = anchorsRaw.mapNotNull { entry ->
-                        val aObj = entry as? Map<*, *> ?: return@mapNotNull null
-                        CarWheelAnchor(
-                            x = (aObj["x"] as? Number)?.toFloat() ?: return@mapNotNull null,
-                            y = (aObj["y"] as? Number)?.toFloat() ?: return@mapNotNull null,
-                            z = (aObj["z"] as? Number)?.toFloat() ?: return@mapNotNull null,
-                            isFront = (aObj["isFront"] as? Boolean) ?: false
-                        )
-                    }
-                    if (parsedAnchors.size == 4) {
-                        wheelAnchorsById[carId] = parsedAnchors
-                    }
-                }
-                val parsedBody = carMeshesById[carId]
-                if (parsedBody != null && !skinHullsById.containsKey(carId)) {
-                    val parsedWheel = wheelMeshesById[carId]
-                    var wheelHalfW = 0.11f
-                    var wheelRad = 0.33f
-                    if (parsedWheel != null && parsedWheel.vertexCount >= 3) {
-                        var maxAbsX = 0f
-                        var maxAbsY = 0f
-                        val wv = parsedWheel.vertices
-                        var idx = 0
-                        while (idx < parsedWheel.vertexCount) {
-                            val base = idx * CpuMeshData.FLOATS_PER_VERTEX
-                            val ax = kotlin.math.abs(wv[base])
-                            val ay = kotlin.math.abs(wv[base + 1])
-                            if (ax > maxAbsX) maxAbsX = ax
-                            if (ay > maxAbsY) maxAbsY = ay
-                            idx++
-                        }
-                        if (maxAbsX in 0.05f..0.45f) wheelHalfW = maxAbsX
-                        if (maxAbsY in 0.15f..0.80f) wheelRad = maxAbsY
-                    }
-                    skinHullsById[carId] = CarSkinHull.fromCpuMesh(
-                        vertices = parsedBody.vertices,
-                        wheelAnchors = wheelAnchorsById[carId],
-                        wheelHalfWidth = wheelHalfW,
-                        wheelRadius = wheelRad
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed parsing cars metadata in ${packDir.name}: ${e.message}")
-        }
     }
 
     fun findAudioCueFiles(enabledPackIds: Set<String>): Map<AudioCue, File> {
@@ -341,53 +461,21 @@ class AssetPackManager(private val context: Context) {
         return result
     }
 
-    private fun installRemotePack(entry: AssetPackManifestEntry, onStatus: (String) -> Unit) {
-        val stageDir = createFreshStagingDir(entry.packId)
-        try {
-            val runningTotal = LongArray(1)
-            entry.parts.forEachIndexed { index, part ->
-                onStatus("Downloading ${entry.name} part ${index + 1}/${entry.parts.size}...")
-                val partFile = File(stageDir, "_part_${index}_${part.filename}")
-                downloadFileHttps(part.url, partFile, AssetSecurity.MAX_PART_BYTES, expectZip = true)
-
-                val actualSha = AssetSecurity.sha256Hex(partFile)
-                if (!actualSha.equals(part.sha256, ignoreCase = true)) {
-                    throw SecurityException("SHA-256 mismatch on ${part.filename}")
-                }
-                if (part.sizeBytes > 0L && partFile.length() != part.sizeBytes) {
-                    throw SecurityException("Unexpected file size on ${part.filename}")
-                }
-                partFile.inputStream().use { stream ->
-                    extractZipSafe(stream, stageDir, runningTotal)
-                }
-                partFile.delete()
-            }
-
-            val normalizedStage = normalizeStageRoot(stageDir)
-            val slots = detectSlotsAndCues(normalizedStage)
-            val sizeBytes = commitStagedPack(entry.packId, normalizedStage)
-            val record = StoredPackRecord(
-                packId = entry.packId,
-                name = entry.name,
-                version = entry.version,
-                signature = entry.combinedSignature,
-                sizeBytes = sizeBytes,
-                slotsFound = slots
-            )
-            upsertIndexRecord(record)
-        } finally {
-            stageDir.deleteRecursively()
+    private fun checkCancelled() {
+        if (cancelRequested.get()) {
+            throw CancellationException("Download cancelled")
         }
     }
 
     private fun downloadBytesHttps(
         startUrl: String,
         maxBytes: Long,
-        expectZip: Boolean
+        expectZip: Boolean,
+        onProgress: (Long, Long) -> Unit
     ): ByteArray {
         val tmp = File(stagingRoot, "tmp_${System.nanoTime()}.bin")
         try {
-            downloadFileHttps(startUrl, tmp, maxBytes, expectZip)
+            downloadFileHttps(startUrl, tmp, maxBytes, expectZip, onProgress)
             return tmp.readBytes()
         } finally {
             tmp.delete()
@@ -398,11 +486,13 @@ class AssetPackManager(private val context: Context) {
         startUrl: String,
         target: File,
         maxBytes: Long,
-        expectZip: Boolean
+        expectZip: Boolean,
+        onProgress: (Long, Long) -> Unit
     ) {
         var currentUrl = startUrl
         var redirects = 0
         while (redirects <= MAX_REDIRECTS) {
+            checkCancelled()
             if (!AssetSecurity.isSafeHttpsUrl(currentUrl)) {
                 throw SecurityException("Blocked non-HTTPS URL or invalid host")
             }
@@ -412,7 +502,7 @@ class AssetPackManager(private val context: Context) {
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("Accept", if (expectZip) "application/zip,application/octet-stream,*/*" else "application/json,*/*")
-                setRequestProperty("User-Agent", "TarmacZero-Android/1.0")
+                setRequestProperty("User-Agent", "TarmacZero-Android/2.0")
             }
             try {
                 val code = conn.responseCode
@@ -456,7 +546,9 @@ class AssetPackManager(private val context: Context) {
                     FileOutputStream(target).use { out ->
                         val buf = ByteArray(16 * 1024)
                         var total = 0L
+                        var lastReportBytes = 0L
                         while (true) {
+                            checkCancelled()
                             val n = bis.read(buf)
                             if (n <= 0) break
                             total += n
@@ -464,7 +556,12 @@ class AssetPackManager(private val context: Context) {
                                 throw SecurityException("Download exceeded max size ($maxBytes bytes)")
                             }
                             out.write(buf, 0, n)
+                            if (total - lastReportBytes >= 16_384L) {
+                                lastReportBytes = total
+                                onProgress(total, declaredLength)
+                            }
                         }
+                        onProgress(total, declaredLength.coerceAtLeast(total))
                     }
                 }
                 return
@@ -480,6 +577,7 @@ class AssetPackManager(private val context: Context) {
         var entryCount = 0
         ZipInputStream(BufferedInputStream(input)).use { zis ->
             while (true) {
+                checkCancelled()
                 val entry = zis.nextEntry ?: break
                 entryCount++
                 if (entryCount > AssetSecurity.MAX_ZIP_ENTRIES) {
@@ -575,7 +673,8 @@ class AssetPackManager(private val context: Context) {
                     version = (obj["version"] as? String).orEmpty().ifEmpty { "1.0.0" },
                     signature = (obj["signature"] as? String).orEmpty(),
                     sizeBytes = (obj["sizeBytes"] as? Number)?.toLong() ?: 0L,
-                    slotsFound = slots
+                    slotsFound = slots,
+                    category = AssetPackCategory.fromKey(obj["category"] as? String)
                 )
             }
         } catch (e: Exception) {
@@ -593,6 +692,7 @@ class AssetPackManager(private val context: Context) {
             sb.append("\"packId\":").append(MiniJson.escapeString(r.packId)).append(',')
             sb.append("\"name\":").append(MiniJson.escapeString(r.name)).append(',')
             sb.append("\"version\":").append(MiniJson.escapeString(r.version)).append(',')
+            sb.append("\"category\":").append(MiniJson.escapeString(r.category.key)).append(',')
             sb.append("\"signature\":").append(MiniJson.escapeString(r.signature)).append(',')
             sb.append("\"sizeBytes\":").append(r.sizeBytes).append(',')
             sb.append("\"slotsFound\":[")
@@ -611,11 +711,18 @@ class AssetPackManager(private val context: Context) {
         }
     }
 
-    private fun readOptionalPackMeta(stageDir: File, fallbackId: String): Triple<String, String, String> {
+    private data class PackMeta(
+        val packId: String,
+        val name: String,
+        val version: String,
+        val category: AssetPackCategory
+    )
+
+    private fun readOptionalPackMeta(stageDir: File, fallbackId: String): PackMeta {
         val normalized = normalizeStageRoot(stageDir)
         val metaFile = File(normalized, "pack.json")
         if (!metaFile.isFile || metaFile.length() > 32 * 1024L) {
-            return Triple(fallbackId, fallbackId.replace('_', ' ').replace('-', ' '), "local")
+            return PackMeta(fallbackId, fallbackId.replace('_', ' ').replace('-', ' '), "local", AssetPackCategory.DATA)
         }
         return try {
             val obj = MiniJson.parseObject(metaFile.readText(Charsets.UTF_8))
@@ -623,9 +730,10 @@ class AssetPackManager(private val context: Context) {
             val id = if (AssetSecurity.isSafePackId(rawId)) rawId else fallbackId
             val name = (obj["name"] as? String)?.trim().orEmpty().ifEmpty { id }
             val version = (obj["version"] as? String)?.trim().orEmpty().ifEmpty { "local" }
-            Triple(id, name.take(64), version.take(32))
+            val category = AssetPackCategory.fromKey(obj["category"] as? String)
+            PackMeta(id, name.take(64), version.take(32), category)
         } catch (_: Exception) {
-            Triple(fallbackId, fallbackId, "local")
+            PackMeta(fallbackId, fallbackId, "local", AssetPackCategory.DATA)
         }
     }
 
@@ -637,22 +745,23 @@ class AssetPackManager(private val context: Context) {
     private fun detectSlotsAndCues(dir: File): List<String> {
         val files = collectFilesRecursive(dir)
         val found = LinkedHashSet<String>()
-        val metaFile = File(dir, "pack.json")
-        if (metaFile.isFile && metaFile.length() <= 128 * 1024L) {
+        val carsFile = files.firstOrNull { it.name.equals("cars.json", ignoreCase = true) }
+        if (carsFile != null && carsFile.length() in 1L..AssetSecurity.MAX_MANIFEST_BYTES) {
             try {
-                val obj = MiniJson.parseObject(metaFile.readText(Charsets.UTF_8))
-                val cars = obj["cars"] as? List<*>
-                cars?.forEach { rawCar ->
-                    val cObj = rawCar as? Map<*, *> ?: return@forEach
-                    val carId = (cObj["carId"] as? String)?.trim()?.lowercase(Locale.US).orEmpty()
-                    if (AssetSecurity.isSafePackId(carId)) found.add("car:$carId")
-                }
+                val parsed = AssetSecurity.parseCarBlueprintsJson(carsFile.readText(Charsets.UTF_8))
+                parsed.keys.forEach { found.add("car:$it") }
             } catch (_: Exception) {
-                // Ignore malformed optional cars metadata
+                // Ignore malformed optional cars.json
             }
         }
-        for (slot in MODEL_SLOTS) {
-            if (findSlotFile(files, slot.key, MODEL_EXTENSIONS) != null) found.add(slot.key)
+        val mapsFile = files.firstOrNull { it.name.equals("maps.json", ignoreCase = true) }
+        if (mapsFile != null && mapsFile.length() in 1L..AssetSecurity.MAX_MANIFEST_BYTES) {
+            try {
+                val parsed = AssetSecurity.parseMapRecipesJson(mapsFile.readText(Charsets.UTF_8))
+                parsed.keys.forEach { found.add("map:$it") }
+            } catch (_: Exception) {
+                // Ignore malformed optional maps.json
+            }
         }
         for (slot in TEXTURE_SLOTS) {
             if (findSlotFile(files, slot.key, IMAGE_EXTENSIONS) != null) found.add(slot.key)
@@ -728,18 +837,33 @@ class AssetPackManager(private val context: Context) {
         private const val READ_TIMEOUT_MS = 25_000
         private const val MAX_REDIRECTS = 5
 
-        private val MODEL_SLOTS = listOf(
-            AssetSlot.CAR_SKIN,
-            AssetSlot.WHEEL,
-            AssetSlot.TREE,
-            AssetSlot.ROCK,
-            AssetSlot.PYLON,
-            AssetSlot.GRANDSTAND
-        )
         private val TEXTURE_SLOTS = listOf(AssetSlot.ASPHALT_TEX, AssetSlot.GROUND_TEX)
-        private val MODEL_EXTENSIONS = setOf("glb", "obj")
         private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
         private val AUDIO_EXTENSIONS = setOf("ogg", "wav", "mp3")
+
+        fun originBaseUrl(manifestUrl: String): String? {
+            val trimmed = manifestUrl.trim().substringBefore('?').substringBefore('#')
+            val slash = trimmed.lastIndexOf('/')
+            if (slash <= "https://".length) return null
+            val base = trimmed.substring(0, slash)
+            return if (AssetSecurity.isSafeHttpsUrl(base)) base else null
+        }
+
+        fun buildPartFailoverUrls(part: AssetPackPart, originBaseUrls: List<String>): List<String> {
+            val out = ArrayList<String>(originBaseUrls.size + 1)
+            val seen = HashSet<String>()
+            fun add(url: String) {
+                val trimmed = url.trim()
+                if (trimmed.isNotEmpty() && AssetSecurity.isSafeHttpsUrl(trimmed) && seen.add(trimmed)) {
+                    out.add(trimmed)
+                }
+            }
+            add(part.url)
+            for (base in originBaseUrls) {
+                add("${base.trimEnd('/')}/${part.filename}")
+            }
+            return out
+        }
 
         /**
          * Builds ordered, deduplicated (label, url) manifest candidates:

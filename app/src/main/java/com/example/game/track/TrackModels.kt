@@ -1,6 +1,10 @@
 package com.example.game.track
 
+import com.example.game.model.BuiltInTrackRecipes
 import com.example.game.model.TrackId
+import com.example.game.model.TrackJumpSpec
+import com.example.game.model.TrackRecipe
+import com.example.game.model.TrackShortcutSpec
 import com.example.game.model.TrackSurface
 import kotlin.math.sqrt
 
@@ -28,7 +32,11 @@ data class TrackSample(
     val up: Vec3,
     val distanceFromStart: Float,
     val curvature: Float,
-    val surface: TrackSurface = TrackSurface.ASPHALT
+    val surface: TrackSurface = TrackSurface.ASPHALT,
+    val t: Float = 0f,
+    val baseY: Float = position.y,
+    val inGap: Boolean = false,
+    val nearShortcutMouth: Boolean = false
 )
 
 data class TrackProjection(
@@ -41,6 +49,42 @@ data class TrackProjection(
 
 data class MinimapPoint(val nx: Float, val nz: Float)
 
+data class TrackShortcutRuntime(
+    val index: Int,
+    val spec: TrackShortcutSpec,
+    val samples: List<TrackSample>,
+    val totalLength: Float,
+    val halfWidth: Float = 3.5f
+) {
+    fun projectPoint(x: Float, z: Float): TrackProjection {
+        var bestIdx = 0
+        var bestDistSq = Float.MAX_VALUE
+        for (i in samples.indices) {
+            val s = samples[i]
+            val dx = x - s.position.x
+            val dz = z - s.position.z
+            val dSq = dx * dx + dz * dz
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                bestIdx = i
+            }
+        }
+        val sample = samples[bestIdx]
+        val dx = x - sample.position.x
+        val dz = z - sample.position.z
+        val lateral = dx * sample.right.x + dz * sample.right.z
+        val u = if (samples.size > 1) bestIdx.toFloat() / (samples.size - 1).toFloat() else 0f
+        val normProgress = (spec.tA + (spec.tB - spec.tA) * u).coerceIn(0f, 0.9999f)
+        return TrackProjection(
+            sampleIndex = bestIdx,
+            sample = sample,
+            lateralOffset = lateral,
+            distanceSq = bestDistSq,
+            normalizedProgress = normProgress
+        )
+    }
+}
+
 data class TrackDefinition(
     val trackId: TrackId,
     val samples: List<TrackSample>,
@@ -50,7 +94,11 @@ data class TrackDefinition(
     val minX: Float,
     val maxX: Float,
     val minZ: Float,
-    val maxZ: Float
+    val maxZ: Float,
+    val recipe: TrackRecipe = BuiltInTrackRecipes.HIGHLAND,
+    val shortcuts: List<TrackShortcutRuntime> = emptyList(),
+    val jump: TrackJumpSpec? = recipe.jump,
+    val slopePct: Float = recipe.defaultSlopePct
 ) {
     val sampleCount: Int get() = samples.size
 
@@ -58,6 +106,28 @@ data class TrackDefinition(
         val n = samples.size
         val wrapped = ((index % n) + n) % n
         return samples[wrapped]
+    }
+
+    fun isGapAt(t: Float): Boolean {
+        val j = jump ?: return false
+        val nt = ((t % 1f) + 1f) % 1f
+        return nt > j.gapStartT && nt < j.gapEndT
+    }
+
+    fun isNearShortcutMouth(t: Float): Boolean {
+        if (shortcuts.isEmpty()) return false
+        val nt = ((t % 1f) + 1f) % 1f
+        for (sc in shortcuts) {
+            if (kotlin.math.abs(nt - sc.spec.tA) < 0.014f || kotlin.math.abs(nt - sc.spec.tB) < 0.014f) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun sampleIndexAtT(t: Float): Int {
+        val nt = ((t % 1f) + 1f) % 1f
+        return (nt * samples.size).toInt().coerceIn(0, (samples.size - 1).coerceAtLeast(0))
     }
 
     fun normalizeWorldToMinimap(x: Float, z: Float): Pair<Float, Float> {
@@ -76,7 +146,7 @@ data class TrackDefinition(
 
         if (hintIndex != null && hintIndex in 0 until n) {
             val avgSeg = (totalLength / n.coerceAtLeast(1)).coerceAtLeast(1f)
-            val window = kotlin.math.max(28, (96f / avgSeg).toInt()).coerceAtMost(n / 2)
+            val window = kotlin.math.max(28, (110f / avgSeg).toInt()).coerceAtMost(n / 2)
             for (offset in -window..window) {
                 val idx = ((hintIndex + offset) % n + n) % n
                 val s = samples[idx]
@@ -88,8 +158,7 @@ data class TrackDefinition(
                     bestIdx = idx
                 }
             }
-            // Fallback to full scan if somehow far from hint
-            if (bestDistSq > 55f * 55f) {
+            if (bestDistSq > 60f * 60f) {
                 for (idx in 0 until n) {
                     val s = samples[idx]
                     val dx = x - s.position.x

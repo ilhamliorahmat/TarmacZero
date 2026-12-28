@@ -1,0 +1,8 @@
+{
+  "packId": "car_sheep_trail",
+  "name": "Sheep Trail 4X4",
+  "version": "2.0.0",
+  "category": "cars",
+  "minAppVersion": "0.2.3.0",
+  "description": "Procedural off-road 4X4 blueprint data for Sheep Trail 4X4."
+}

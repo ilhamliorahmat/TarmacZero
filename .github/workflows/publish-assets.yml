@@ -71,7 +71,7 @@ jobs:
         run: |
           TAG="assets-latest"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "TarmacZero Modular Asset Packs" --notes "Automated modular CC0 asset packs for TarmacZero." --latest=false
+            gh release create "$TAG" --title "TarmacZero Modular Data Packs" --notes "Automated modular data packs (procedural blueprints, textures, and audio cues) for TarmacZero." --latest=false
           fi
           UPLOAD_FILES=(dist-assets/manifest.json)
           shopt -s nullglob

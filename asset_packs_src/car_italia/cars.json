@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "italia",
+      "style": "supercar",
+      "lengthM": 4.38,
+      "widthM": 1.98,
+      "chassisHeightM": 0.36,
+      "groundClearanceM": 0.18,
+      "cabinHeightM": 0.33,
+      "cabinLengthRatio": 0.37,
+      "cabinOffsetZRatio": 0.01,
+      "hoodLengthRatio": 0.33,
+      "wheelRadiusM": 0.33,
+      "wheelWidthM": 0.25,
+      "wheelbaseRatio": 0.60,
+      "hasRearWing": false,
+      "hasRoofRack": false,
+      "hasBullBar": false,
+      "hasLightBar": false
+    }
+  ]
+}

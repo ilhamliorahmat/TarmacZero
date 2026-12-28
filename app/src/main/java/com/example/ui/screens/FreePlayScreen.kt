@@ -61,28 +61,38 @@ import com.example.ui.theme.TarmacSurfaceHigh
 @Composable
 fun FreePlayScreen(
     profile: PlayerProfile,
+    loadedPackMapIds: Set<String> = emptySet(),
+    mapRecipesById: Map<String, com.example.game.model.TrackRecipe> = emptyMap(),
     onBack: () -> Unit,
-    onStartFreePlay: (TrackId, Int) -> Unit
+    onStartFreePlay: (TrackId, Int) -> Unit,
+    onOpenMapsDlc: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val allTracks = TrackId.careerTracks
-    val firstUnlocked = remember(profile.unlockedTrackIds) {
-        allTracks.firstOrNull { profile.isTrackUnlocked(it) } ?: TrackId.SUNLINE_OVAL
+    val firstUnlocked = remember(profile.unlockedTrackIds, loadedPackMapIds) {
+        allTracks.firstOrNull { profile.isTrackUnlocked(it) && it.isDataInstalled(loadedPackMapIds) }
+            ?: TrackId.HIGHLAND
     }
     var selectedTrack by remember(firstUnlocked) { mutableStateOf(firstUnlocked) }
-    if (!profile.isTrackUnlocked(selectedTrack)) {
-        selectedTrack = firstUnlocked
-    }
     var selectedLaps by remember(selectedTrack) { mutableIntStateOf(selectedTrack.laps.coerceIn(1, 3)) }
 
-    val trackDef = remember(selectedTrack) { TrackGenerator.getTrack(selectedTrack) }
-    val lengthKm = remember(trackDef) { trackDef.totalLength / 1000f }
-    val elevations = remember(selectedTrack) {
-        val step = maxOf(1, trackDef.sampleCount / 80)
-        trackDef.samples.filterIndexed { idx, _ -> idx % step == 0 }.map { it.position.y }
+    val selectedInstalled = selectedTrack.isDataInstalled(loadedPackMapIds)
+    val selectedUnlocked = profile.isTrackUnlocked(selectedTrack)
+    val trackDef = remember(selectedTrack, mapRecipesById, selectedInstalled) {
+        if (selectedInstalled) TrackGenerator.getTrack(selectedTrack, mapRecipesById) else null
+    }
+    val lengthKm = remember(trackDef) { (trackDef?.totalLength ?: 12_000f) / 1000f }
+    val elevations = remember(trackDef) {
+        if (trackDef == null) {
+            emptyList()
+        } else {
+            val step = maxOf(1, trackDef.sampleCount / 80)
+            trackDef.samples.filterIndexed { idx, _ -> idx % step == 0 }.map { it.position.y }
+        }
     }
     val elevationRise = remember(elevations) {
-        ((elevations.maxOrNull() ?: 0f) - (elevations.minOrNull() ?: 0f)).coerceAtLeast(0f)
+        if (elevations.isEmpty()) 0f
+        else ((elevations.maxOrNull() ?: 0f) - (elevations.minOrNull() ?: 0f)).coerceAtLeast(0f)
     }
 
     Box(
@@ -116,16 +126,18 @@ fun FreePlayScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(allTracks, key = { it.id }) { trackId ->
+                        val installed = trackId.isDataInstalled(loadedPackMapIds)
                         val unlocked = profile.isTrackUnlocked(trackId)
-                        val isSelected = unlocked && trackId == selectedTrack
+                        val isSelected = trackId == selectedTrack
                         val rowShape = rememberSlantShape(6.dp)
-                        val def = remember(trackId) { TrackGenerator.getTrack(trackId) }
-                        val km = def.totalLength / 1000f
+                        val km = remember(trackId, mapRecipesById, installed) {
+                            if (installed) TrackGenerator.getTrack(trackId, mapRecipesById).totalLength / 1000f else 12f
+                        }
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .alpha(if (unlocked) 1f else 0.52f)
+                                .alpha(if (unlocked && installed) 1f else 0.72f)
                                 .clip(rowShape)
                                 .background(
                                     if (isSelected) FlameOrange.copy(alpha = 0.16f) else TarmacSurfaceHigh.copy(alpha = 0.82f)
@@ -135,13 +147,7 @@ fun FreePlayScreen(
                                     if (isSelected) FlameOrange else TarmacBorder,
                                     rowShape
                                 )
-                                .then(
-                                    if (unlocked) {
-                                        Modifier.clickable { selectedTrack = trackId }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                                .clickable { selectedTrack = trackId }
                                 .testTag("free_play_track_${trackId.id}")
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -162,14 +168,18 @@ fun FreePlayScreen(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            if (unlocked) {
-                                Text(
+                            when {
+                                !installed -> Text(
+                                    text = "DLC",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FlameOrange
+                                )
+                                unlocked -> Text(
                                     text = String.format("%.1f km", km),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = AmberGold
                                 )
-                            } else {
-                                Row(
+                                else -> Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -244,27 +254,42 @@ fun FreePlayScreen(
                                 .padding(10.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            TrackSilhouetteCanvas(
-                                points = trackDef.minimapPoints,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                trackColor = AsphaltWhite.copy(alpha = 0.9f),
-                                accentStartColor = FlameOrange
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = String.format("ELEVATION (+%.1fm rise)", elevationRise),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SlateMuted
-                            )
-                            ElevationSparklineCanvas(
-                                elevations = elevations,
-                                lineColor = RacingGreen,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(22.dp)
-                            )
+                            if (trackDef != null) {
+                                TrackSilhouetteCanvas(
+                                    points = trackDef.minimapPoints,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    trackColor = AsphaltWhite.copy(alpha = 0.9f),
+                                    accentStartColor = FlameOrange
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = String.format("ELEVATION (+%.1fm rise)", elevationRise),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMuted
+                                )
+                                ElevationSparklineCanvas(
+                                    elevations = elevations,
+                                    lineColor = RacingGreen,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(22.dp)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Install ${selectedTrack.dlcPackId ?: "map"} in Settings > Assets to preview and race.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = FlameOrange
+                                    )
+                                }
+                            }
                         }
 
                         Row(
@@ -332,12 +357,21 @@ fun FreePlayScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(12.dp))
-                            TarmacPrimaryButton(
-                                text = "Start Race",
-                                onClick = { onStartFreePlay(selectedTrack, selectedLaps) },
-                                icon = Icons.Default.PlayArrow,
-                                testTag = "free_play_start_button"
-                            )
+                            if (!selectedInstalled) {
+                                com.example.ui.components.TarmacSecondaryButton(
+                                    text = "Download DLC",
+                                    onClick = onOpenMapsDlc,
+                                    testTag = "free_play_download_dlc_button"
+                                )
+                            } else {
+                                TarmacPrimaryButton(
+                                    text = if (selectedUnlocked) "Start Race" else "Unlock in Career",
+                                    onClick = { onStartFreePlay(selectedTrack, selectedLaps) },
+                                    enabled = selectedUnlocked,
+                                    icon = Icons.Default.PlayArrow,
+                                    testTag = "free_play_start_button"
+                                )
+                            }
                         }
                     }
                 }

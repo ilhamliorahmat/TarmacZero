@@ -1,230 +1,173 @@
 package com.example.game.track
 
+import com.example.game.model.BuiltInTrackRecipes
 import com.example.game.model.TrackId
-import com.example.game.model.TrackSurface
-import kotlin.math.PI
+import com.example.game.model.TrackRecipe
+import com.example.game.model.TrackShortcutSpec
 import kotlin.math.abs
 import kotlin.math.acos
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 object TrackGenerator {
 
-    private val trackCache = mutableMapOf<TrackId, TrackDefinition>()
+    private data class CacheKey(
+        val trackId: TrackId,
+        val recipeHash: Int,
+        val slopeTenths: Int
+    )
 
-    fun getTrack(trackId: TrackId): TrackDefinition =
-        trackCache.getOrPut(trackId) { buildTrack(trackId) }
+    private val trackCache = LinkedHashMap<CacheKey, TrackDefinition>(12)
 
-    private fun controlPointsFor(trackId: TrackId): List<Vec3> = when (trackId) {
-        TrackId.SUNLINE_OVAL -> listOf(
-            Vec3(0f, 0.0f, 0f),
-            Vec3(0f, 0.0f, 62f),
-            Vec3(4f, 0.6f, 128f),
-            Vec3(44f, 2.0f, 178f),
-            Vec3(112f, 3.8f, 192f),
-            Vec3(182f, 5.6f, 166f),
-            Vec3(222f, 6.8f, 108f),
-            Vec3(202f, 5.2f, 46f),
-            Vec3(154f, 3.6f, 22f),
-            Vec3(164f, 2.8f, -42f),
-            Vec3(124f, 1.4f, -98f),
-            Vec3(56f, 0.4f, -108f),
-            Vec3(10f, 0.0f, -64f)
-        )
-        TrackId.RIDGE_SWITCHBACK -> listOf(
-            Vec3(0f, 0.0f, 0f),
-            Vec3(0f, 0.0f, 56f),
-            Vec3(18f, 2.0f, 114f),
-            Vec3(70f, 5.6f, 146f),
-            Vec3(136f, 9.4f, 140f),
-            Vec3(194f, 13.8f, 174f),
-            Vec3(250f, 17.4f, 146f),
-            Vec3(258f, 16.0f, 82f),
-            Vec3(206f, 12.2f, 46f),
-            Vec3(218f, 9.0f, -18f),
-            Vec3(174f, 5.8f, -76f),
-            Vec3(112f, 3.8f, -58f),
-            Vec3(68f, 1.8f, -108f),
-            Vec3(10f, 0.2f, -74f)
-        )
-        TrackId.SANDBOX_OVAL -> listOf(
-            Vec3(0f, 0f, 0f),
-            Vec3(0f, 0f, 110f),
-            Vec3(0f, 0f, 220f),
-            Vec3(38f, 0f, 332f),
-            Vec3(120f, 0f, 392f),
-            Vec3(240f, 0f, 392f),
-            Vec3(322f, 0f, 332f),
-            Vec3(360f, 0f, 220f),
-            Vec3(360f, 0f, 0f),
-            Vec3(360f, 0f, -220f),
-            Vec3(322f, 0f, -332f),
-            Vec3(240f, 0f, -392f),
-            Vec3(120f, 0f, -392f),
-            Vec3(38f, 0f, -332f),
-            Vec3(0f, 0f, -220f),
-            Vec3(0f, 0f, -110f)
-        )
-        else -> emptyList()
+    fun clearDlcCache() {
+        synchronized(trackCache) {
+            trackCache.entries.removeAll { !it.key.trackId.isBuiltIn }
+        }
     }
 
-    private fun surfaceForProgress(trackId: TrackId, frac: Float): TrackSurface = when (trackId) {
-        TrackId.OUTBACK_CANYON -> when {
-            frac < 0.14f -> TrackSurface.TARMACADAM
-            frac < 0.48f -> TrackSurface.DIRT
-            frac < 0.68f -> TrackSurface.TARMACADAM
-            frac < 0.90f -> TrackSurface.DIRT
-            else -> TrackSurface.TARMACADAM
-        }
-        TrackId.HARBOR_COAST -> when {
-            frac < 0.26f -> TrackSurface.ASPHALT
-            frac < 0.56f -> TrackSurface.TARMACADAM
-            frac < 0.80f -> TrackSurface.ASPHALT
-            else -> TrackSurface.TARMACADAM
-        }
-        TrackId.GLACIER_PASS -> when {
-            frac < 0.16f -> TrackSurface.TARMACADAM
-            frac < 0.52f -> TrackSurface.SNOW
-            frac < 0.72f -> TrackSurface.TARMACADAM
-            frac < 0.92f -> TrackSurface.SNOW
-            else -> TrackSurface.TARMACADAM
-        }
-        TrackId.GRAND_HORIZON -> when {
-            frac < 0.18f -> TrackSurface.ASPHALT
-            frac < 0.34f -> TrackSurface.TARMACADAM
-            frac < 0.54f -> TrackSurface.DIRT
-            frac < 0.74f -> TrackSurface.SNOW
-            frac < 0.88f -> TrackSurface.TARMACADAM
-            else -> TrackSurface.ASPHALT
-        }
-        else -> TrackSurface.ASPHALT
-    }
-
-    /**
-     * Generates a guaranteed non-self-intersecting polar harmonic grand-tour loop
-     * scaled cleanly to the exact [targetLengthMeters] (12.5 km to 20.0 km).
-     */
-    private fun generateEnduranceLoop(
+    fun getTrack(
         trackId: TrackId,
-        targetLengthMeters: Float,
-        sampleCount: Int
-    ): List<Vec3> {
-        val raw = ArrayList<Vec3>(sampleCount)
-        val twoPi = (2.0 * PI)
-        for (i in 0 until sampleCount) {
-            val t = (i.toDouble() / sampleCount) * twoPi
-            val (r, y) = when (trackId) {
-                TrackId.OUTBACK_CANYON -> {
-                    val rad = 1.0 + 0.24 * sin(2.0 * t + 0.3) + 0.16 * cos(3.0 * t - 0.7) +
-                        0.09 * sin(5.0 * t + 1.1) + 0.045 * cos(8.0 * t)
-                    val elev = 18.0 * (0.5 - 0.5 * cos(t)) + 10.0 * sin(3.0 * t + 0.5) + 4.5 * sin(7.0 * t)
-                    rad to elev
-                }
-                TrackId.HARBOR_COAST -> {
-                    val rad = 1.0 + 0.28 * cos(2.0 * t + 0.8) + 0.12 * sin(4.0 * t - 0.4) +
-                        0.08 * cos(6.0 * t + 0.9) + 0.035 * sin(9.0 * t)
-                    val elev = 11.0 * (0.5 - 0.5 * cos(2.0 * t)) + 6.5 * sin(3.0 * t - 0.6)
-                    rad to elev
-                }
-                TrackId.GLACIER_PASS -> {
-                    val rad = 1.0 + 0.22 * sin(2.0 * t - 0.4) + 0.18 * sin(3.0 * t + 0.9) +
-                        0.10 * cos(5.0 * t - 0.5) + 0.05 * sin(7.0 * t + 1.2)
-                    val elev = 34.0 * (0.5 - 0.5 * cos(t)) + 12.0 * sin(4.0 * t + 0.3) + 5.0 * cos(6.0 * t)
-                    rad to elev
-                }
-                TrackId.GRAND_HORIZON -> {
-                    val rad = 1.0 + 0.26 * cos(2.0 * t - 0.2) + 0.15 * sin(3.0 * t + 0.5) +
-                        0.10 * sin(5.0 * t - 1.1) + 0.06 * cos(7.0 * t + 0.6) + 0.03 * sin(10.0 * t)
-                    val elev = 28.0 * (0.5 - 0.5 * cos(t)) + 14.0 * sin(2.0 * t + 0.4) +
-                        8.0 * sin(5.0 * t - 0.8) + 3.5 * cos(9.0 * t)
-                    rad to elev
-                }
-                else -> 1.0 to 0.0
+        dlcRecipes: Map<String, TrackRecipe> = emptyMap(),
+        slopePct: Float? = null
+    ): TrackDefinition {
+        val recipe = resolveRecipe(trackId, dlcRecipes)
+        val effectiveSlope = (slopePct ?: recipe.defaultSlopePct).coerceIn(5f, 40f)
+        val key = CacheKey(trackId, recipe.hashCode(), (effectiveSlope * 10f).toInt())
+        synchronized(trackCache) {
+            trackCache[key]?.let { return it }
+            val built = buildFromRecipe(trackId, recipe, effectiveSlope)
+            if (trackCache.size > 16) {
+                val oldest = trackCache.keys.firstOrNull { !it.trackId.isBuiltIn }
+                if (oldest != null) trackCache.remove(oldest)
             }
-            val safeR = r.coerceAtLeast(0.45)
-            // Start at angle t = 0 shifted so start point is near (0, y0, 0) moving smoothly forward
-            val x = (safeR * cos(t)).toFloat()
-            val z = (safeR * sin(t)).toFloat()
-            raw.add(Vec3(x, y.toFloat(), z))
+            trackCache[key] = built
+            return built
+        }
+    }
+
+    private fun resolveRecipe(trackId: TrackId, dlcRecipes: Map<String, TrackRecipe>): TrackRecipe {
+        return BuiltInTrackRecipes.forTrack(trackId.slug, dlcRecipes)
+            ?: BuiltInTrackRecipes.HIGHLAND
+    }
+
+    fun buildTrack(
+        trackId: TrackId,
+        dlcRecipes: Map<String, TrackRecipe> = emptyMap(),
+        slopePct: Float? = null
+    ): TrackDefinition {
+        val recipe = resolveRecipe(trackId, dlcRecipes)
+        val effectiveSlope = (slopePct ?: recipe.defaultSlopePct).coerceIn(5f, 40f)
+        return buildFromRecipe(trackId, recipe, effectiveSlope)
+    }
+
+    fun buildFromRecipe(
+        trackId: TrackId,
+        recipe: TrackRecipe,
+        slopePct: Float = recipe.defaultSlopePct
+    ): TrackDefinition {
+        val safeRecipe = recipe.sanitized()
+        val cp = safeRecipe.rawPts.map { (x, z) -> Vec3(x, 0f, z) }
+        val cpCount = cp.size.coerceAtLeast(4)
+        val subdivisionsPerSegment = if (safeRecipe.isSandbox) 14 else 68
+        val denseCount = cpCount * subdivisionsPerSegment
+
+        val denseXZ = ArrayList<Vec3>(denseCount)
+        for (i in 0 until cpCount) {
+            val p0 = cp[(i - 1 + cpCount) % cpCount]
+            val p1 = cp[i]
+            val p2 = cp[(i + 1) % cpCount]
+            val p3 = cp[(i + 2) % cpCount]
+            for (s in 0 until subdivisionsPerSegment) {
+                val u = s.toFloat() / subdivisionsPerSegment.toFloat()
+                denseXZ.add(catmullRom(p0, p1, p2, p3, u))
+            }
         }
 
-        // Compute unscaled closed arc length in XZ
-        var perimeter = 0f
-        for (i in 0 until sampleCount) {
-            val a = raw[i]
-            val b = raw[(i + 1) % sampleCount]
+        // Compute XZ arc length and scale cleanly to exact recipe.targetLengthM
+        val cumLen = FloatArray(denseCount + 1)
+        for (i in 0 until denseCount) {
+            val a = denseXZ[i]
+            val b = denseXZ[(i + 1) % denseCount]
             val dx = b.x - a.x
             val dz = b.z - a.z
-            perimeter += sqrt(dx * dx + dz * dz)
+            cumLen[i + 1] = cumLen[i] + sqrt(dx * dx + dz * dz)
         }
-        val scale = targetLengthMeters / perimeter.coerceAtLeast(0.01f)
-        val origin = raw[0]
-        return raw.map { p ->
-            Vec3(
-                x = (p.x - origin.x) * scale,
-                y = p.y - origin.y,
-                z = (p.z - origin.z) * scale
-            )
-        }
-    }
+        val rawPerimeter = cumLen[denseCount].coerceAtLeast(0.01f)
+        val scale = safeRecipe.targetLengthM / rawPerimeter
 
-    private fun catmullRom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: Float): Vec3 {
-        val t2 = t * t
-        val t3 = t2 * t
-        return Vec3(
-            0.5f * ((2f * p1.x) + (-p0.x + p2.x) * t + (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 + (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3),
-            0.5f * ((2f * p1.y) + (-p0.y + p2.y) * t + (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 + (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3),
-            0.5f * ((2f * p1.z) + (-p0.z + p2.z) * t + (2f * p0.z - 5f * p1.z + 4f * p2.z - p3.z) * t2 + (-p0.z + 3f * p1.z - 3f * p2.z + p3.z) * t3)
-        )
-    }
-
-    fun buildTrack(trackId: TrackId): TrackDefinition {
-        val rawPoints: List<Vec3> = when (trackId) {
-            TrackId.OUTBACK_CANYON -> generateEnduranceLoop(trackId, targetLengthMeters = 12_500f, sampleCount = 1200)
-            TrackId.HARBOR_COAST -> generateEnduranceLoop(trackId, targetLengthMeters = 14_000f, sampleCount = 1320)
-            TrackId.GLACIER_PASS -> generateEnduranceLoop(trackId, targetLengthMeters = 16_000f, sampleCount = 1480)
-            TrackId.GRAND_HORIZON -> generateEnduranceLoop(trackId, targetLengthMeters = 20_000f, sampleCount = 1760)
-            else -> {
-                val cp = controlPointsFor(trackId)
-                val cpCount = cp.size
-                val subdivisionsPerSegment = when (trackId) {
-                    TrackId.SUNLINE_OVAL -> 20
-                    TrackId.RIDGE_SWITCHBACK -> 22
-                    TrackId.SANDBOX_OVAL -> 14
-                    else -> 16
-                }
-                val pts = ArrayList<Vec3>(cpCount * subdivisionsPerSegment)
-                for (i in 0 until cpCount) {
-                    val p0 = cp[(i - 1 + cpCount) % cpCount]
-                    val p1 = cp[i]
-                    val p2 = cp[(i + 1) % cpCount]
-                    val p3 = cp[(i + 2) % cpCount]
-                    for (s in 0 until subdivisionsPerSegment) {
-                        val t = s.toFloat() / subdivisionsPerSegment.toFloat()
-                        pts.add(catmullRom(p0, p1, p2, p3, t))
-                    }
-                }
-                pts
+        // Uniform arc-length resampling keeps curvature, surface zones, and jump ramps exact
+        val finalSampleCount = if (safeRecipe.isSandbox) 224 else 1080
+        val resampledXZ = ArrayList<Pair<Float, Float>>(finalSampleCount)
+        var cursor = 0
+        for (i in 0 until finalSampleCount) {
+            val targetDist = (i.toFloat() / finalSampleCount.toFloat()) * rawPerimeter
+            while (cursor < denseCount - 1 && cumLen[cursor + 1] < targetDist) {
+                cursor++
             }
+            val segStart = cumLen[cursor]
+            val segSpan = (cumLen[cursor + 1] - segStart).coerceAtLeast(1e-5f)
+            val frac = ((targetDist - segStart) / segSpan).coerceIn(0f, 1f)
+            val a = denseXZ[cursor]
+            val b = denseXZ[(cursor + 1) % denseCount]
+            val x = (a.x + (b.x - a.x) * frac) * scale
+            val z = (a.z + (b.z - a.z) * frac) * scale
+            resampledXZ.add(x to z)
         }
 
-        val n = rawPoints.size
+        // Center XZ bounding box around origin so landmark worldX/worldZ align predictably
+        var rMinX = Float.MAX_VALUE
+        var rMaxX = -Float.MAX_VALUE
+        var rMinZ = Float.MAX_VALUE
+        var rMaxZ = -Float.MAX_VALUE
+        for ((x, z) in resampledXZ) {
+            if (x < rMinX) rMinX = x
+            if (x > rMaxX) rMaxX = x
+            if (z < rMinZ) rMinZ = z
+            if (z > rMaxZ) rMaxZ = z
+        }
+        val shiftX = if (safeRecipe.isSandbox) 0f else (rMinX + rMaxX) * 0.5f
+        val shiftZ = if (safeRecipe.isSandbox) 0f else (rMinZ + rMaxZ) * 0.5f
+
+        val rawPoints = ArrayList<Vec3>(finalSampleCount)
+        val baseYArr = FloatArray(finalSampleCount)
+        val inGapArr = BooleanArray(finalSampleCount)
+        val jump = safeRecipe.jump
+
+        for (i in 0 until finalSampleCount) {
+            val t = i.toFloat() / finalSampleCount.toFloat()
+            val x = resampledXZ[i].first - shiftX
+            val z = resampledXZ[i].second - shiftZ
+            val baseY = if (safeRecipe.hasHills) {
+                safeRecipe.elevation.evaluate(x, z, slopePct)
+            } else {
+                safeRecipe.elevation.baseOffset
+            }
+            baseYArr[i] = baseY
+            val rampOffset = jump?.rampOffsetAt(t)
+            val finalY = if (jump == null) {
+                baseY
+            } else if (rampOffset == null) {
+                inGapArr[i] = true
+                baseY + jump.airborneArcOffsetAt(t)
+            } else {
+                baseY + rampOffset
+            }
+            rawPoints.add(Vec3(x, finalY, z))
+        }
+
+        val worldUp = Vec3(0f, 1f, 0f)
+        val samples = ArrayList<TrackSample>(finalSampleCount)
         var runningDist = 0f
         var minX = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE
         var minZ = Float.MAX_VALUE
         var maxZ = -Float.MAX_VALUE
 
-        val worldUp = Vec3(0f, 1f, 0f)
-        val samples = ArrayList<TrackSample>(n)
-
-        for (i in 0 until n) {
-            val prev = rawPoints[(i - 1 + n) % n]
+        for (i in 0 until finalSampleCount) {
+            val prev = rawPoints[(i - 1 + finalSampleCount) % finalSampleCount]
             val curr = rawPoints[i]
-            val next = rawPoints[(i + 1) % n]
+            val next = rawPoints[(i + 1) % finalSampleCount]
 
             if (i > 0) {
                 runningDist += (curr - prev).length()
@@ -250,7 +193,11 @@ object TrackGenerator {
             val curvature = angle / segLen
 
             val safeUp = (up * 0.85f + worldUp * 0.15f).normalized()
-            val frac = i.toFloat() / n.toFloat()
+            val t = i.toFloat() / finalSampleCount.toFloat()
+            val nearMouth = safeRecipe.shortcuts.any { sc ->
+                abs(t - sc.tA) < 0.015f || abs(t - sc.tB) < 0.015f
+            }
+
             samples.add(
                 TrackSample(
                     index = i,
@@ -260,7 +207,11 @@ object TrackGenerator {
                     up = safeUp,
                     distanceFromStart = runningDist,
                     curvature = curvature,
-                    surface = surfaceForProgress(trackId, frac)
+                    surface = safeRecipe.surfaceAt(t),
+                    t = t,
+                    baseY = baseYArr[i],
+                    inGap = inGapArr[i],
+                    nearShortcutMouth = nearMouth
                 )
             )
         }
@@ -268,12 +219,14 @@ object TrackGenerator {
         val closingDist = (rawPoints.first() - rawPoints.last()).length()
         val totalLength = runningDist + closingDist
 
+        val runtimeShortcuts = buildShortcuts(safeRecipe, samples, slopePct)
+
         val span = max(maxX - minX, maxZ - minZ).coerceAtLeast(1f)
         val cx = (minX + maxX) * 0.5f
         val cz = (minZ + maxZ) * 0.5f
-        val minimapStep = max(2, n / 160)
-        val minimapPts = ArrayList<MinimapPoint>(n / minimapStep + 2)
-        for (i in 0 until n step minimapStep) {
+        val minimapStep = max(2, finalSampleCount / 180)
+        val minimapPts = ArrayList<MinimapPoint>(finalSampleCount / minimapStep + 2)
+        for (i in 0 until finalSampleCount step minimapStep) {
             val p = samples[i].position
             minimapPts.add(
                 MinimapPoint(
@@ -287,12 +240,117 @@ object TrackGenerator {
             trackId = trackId,
             samples = samples,
             totalLength = totalLength,
-            roadHalfWidth = trackId.roadHalfWidth,
+            roadHalfWidth = safeRecipe.roadHalfWidth,
             minimapPoints = minimapPts,
             minX = minX,
             maxX = maxX,
             minZ = minZ,
-            maxZ = maxZ
+            maxZ = maxZ,
+            recipe = safeRecipe,
+            shortcuts = runtimeShortcuts,
+            jump = jump,
+            slopePct = slopePct
+        )
+    }
+
+    private fun buildShortcuts(
+        recipe: TrackRecipe,
+        mainSamples: List<TrackSample>,
+        slopePct: Float
+    ): List<TrackShortcutRuntime> {
+        if (recipe.shortcuts.isEmpty() || mainSamples.size < 16) return emptyList()
+        val n = mainSamples.size
+        val out = ArrayList<TrackShortcutRuntime>(recipe.shortcuts.size)
+        recipe.shortcuts.forEachIndexed { idx, spec ->
+            val idxA = (spec.tA * n).toInt().coerceIn(0, n - 1)
+            val idxB = (spec.tB * n).toInt().coerceIn(0, n - 1)
+            val start = mainSamples[idxA]
+            val end = mainSamples[idxB]
+            val chordDx = end.position.x - start.position.x
+            val chordDz = end.position.z - start.position.z
+            val chordLen = sqrt(chordDx * chordDx + chordDz * chordDz)
+            if (chordLen < 25f) return@forEachIndexed
+
+            // Subtle curve offset toward inside/alternating side so shortcut reads clearly as a trail
+            val perpX = -chordDz / chordLen
+            val perpZ = chordDx / chordLen
+            val bendSign = if (idx % 2 == 0) 1f else -1f
+            val bendAmp = min(55f, chordLen * 0.14f) * bendSign
+            val ctrlX = (start.position.x + end.position.x) * 0.5f + perpX * bendAmp
+            val ctrlZ = (start.position.z + end.position.z) * 0.5f + perpZ * bendAmp
+
+            val segCount = 28
+            val pts = ArrayList<Vec3>(segCount + 1)
+            for (k in 0..segCount) {
+                val u = k.toFloat() / segCount.toFloat()
+                val iu = 1f - u
+                val x = iu * iu * start.position.x + 2f * iu * u * ctrlX + u * u * end.position.x
+                val z = iu * iu * start.position.z + 2f * iu * u * ctrlZ + u * u * end.position.z
+                val terrainY = if (recipe.hasHills) {
+                    recipe.elevation.evaluate(x, z, slopePct)
+                } else {
+                    recipe.elevation.baseOffset
+                }
+                // Blend endpoints seamlessly to main road height
+                val endBlend = when {
+                    u < 0.15f -> 1f - (u / 0.15f)
+                    u > 0.85f -> (u - 0.85f) / 0.15f
+                    else -> 0f
+                }
+                val roadEndY = if (u <= 0.5f) start.position.y else end.position.y
+                val y = terrainY * (1f - endBlend) + roadEndY * endBlend
+                pts.add(Vec3(x, y, z))
+            }
+
+            val scSamples = ArrayList<TrackSample>(pts.size)
+            var dist = 0f
+            for (k in pts.indices) {
+                val prev = pts[(k - 1).coerceAtLeast(0)]
+                val curr = pts[k]
+                val next = pts[(k + 1).coerceAtMost(pts.lastIndex)]
+                if (k > 0) dist += (curr - prev).length()
+                val fwd = (next - prev).normalized()
+                val flatFwd = Vec3(fwd.x, 0f, fwd.z).normalized()
+                val right = Vec3(-flatFwd.z, 0f, flatFwd.x).normalized()
+                val up = right.cross(fwd).normalized().let { if (it.y < 0f) it * -1f else it }
+                val u = k.toFloat() / (pts.size - 1).toFloat()
+                scSamples.add(
+                    TrackSample(
+                        index = k,
+                        position = curr,
+                        forward = fwd,
+                        right = right,
+                        up = up,
+                        distanceFromStart = dist,
+                        curvature = 0f,
+                        surface = spec.surface,
+                        t = spec.tA + (spec.tB - spec.tA) * u,
+                        baseY = curr.y,
+                        inGap = false,
+                        nearShortcutMouth = (k <= 2 || k >= pts.lastIndex - 2)
+                    )
+                )
+            }
+            out.add(
+                TrackShortcutRuntime(
+                    index = idx,
+                    spec = spec,
+                    samples = scSamples,
+                    totalLength = dist.coerceAtLeast(1f),
+                    halfWidth = 3.5f
+                )
+            )
+        }
+        return out
+    }
+
+    private fun catmullRom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: Float): Vec3 {
+        val t2 = t * t
+        val t3 = t2 * t
+        return Vec3(
+            0.5f * ((2f * p1.x) + (-p0.x + p2.x) * t + (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 + (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3),
+            0.5f * ((2f * p1.y) + (-p0.y + p2.y) * t + (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 + (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3),
+            0.5f * ((2f * p1.z) + (-p0.z + p2.z) * t + (2f * p0.z - 5f * p1.z + 4f * p2.z - p3.z) * t2 + (-p0.z + 3f * p1.z - 3f * p2.z + p3.z) * t3)
         )
     }
 

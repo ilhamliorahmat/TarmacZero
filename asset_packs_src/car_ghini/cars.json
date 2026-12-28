@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "ghini",
+      "style": "supercar",
+      "lengthM": 4.48,
+      "widthM": 2.04,
+      "chassisHeightM": 0.34,
+      "groundClearanceM": 0.16,
+      "cabinHeightM": 0.31,
+      "cabinLengthRatio": 0.34,
+      "cabinOffsetZRatio": 0.03,
+      "hoodLengthRatio": 0.34,
+      "wheelRadiusM": 0.35,
+      "wheelWidthM": 0.27,
+      "wheelbaseRatio": 0.62,
+      "hasRearWing": true,
+      "hasRoofRack": false,
+      "hasBullBar": false,
+      "hasLightBar": false
+    }
+  ]
+}

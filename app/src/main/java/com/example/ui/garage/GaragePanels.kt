@@ -202,18 +202,20 @@ internal fun GarageCarsTabContent(
                 cars.forEach { car ->
                     val unlocked = profile.isCarUnlocked(car.id)
                     val equipped = profile.activeCarSpec.id == car.id
+                    val dataInstalled = car.isDataInstalled(loadedPackCarIds)
                     val previewed = previewCarId == car.id
                     val tp = profile.tpFor(car.id)
                     val activeClass = CarCatalog.classForTp(tp)
-                    val needsPack = !car.isProceduralStarter && !loadedPackCarIds.contains(car.id)
 
                     val statusText = when {
+                        !dataInstalled -> "DLC"
                         equipped -> "EQUIPPED"
                         unlocked -> "OWNED"
                         car.isDevUnlockOnly -> "CAREER"
                         else -> "${car.priceCredits} CR"
                     }
                     val statusColor = when {
+                        !dataInstalled -> FlameOrange
                         equipped -> FlameOrange
                         unlocked -> RacingGreen
                         car.isDevUnlockOnly -> SlateMuted
@@ -265,13 +267,6 @@ internal fun GarageCarsTabContent(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = statusColor,
                                     maxLines = 1
-                                )
-                            }
-                            if (needsPack) {
-                                Text(
-                                    text = "Needs Cars pack",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = AmberGold
                                 )
                             }
                         }

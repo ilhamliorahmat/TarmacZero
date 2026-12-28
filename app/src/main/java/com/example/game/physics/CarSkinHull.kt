@@ -1,6 +1,5 @@
 package com.example.game.physics
 
-import com.example.game.assets.CpuMeshData
 import com.example.game.model.CarWheelAnchor
 import kotlin.math.abs
 import kotlin.math.cos
@@ -98,6 +97,7 @@ class CarSkinHull(
 
     companion object {
         const val MAX_HULL_VERTICES = 14
+        const val FLOATS_PER_VERTEX = 12
         const val GUARDRAIL_INNER_OFFSET = 1.03f // curbW (0.85f) + rail gap (0.18f) in ProceduralMesh.kt
 
         /**
@@ -124,7 +124,7 @@ class CarSkinHull(
          */
         fun fromCpuMesh(
             vertices: FloatArray,
-            stride: Int = CpuMeshData.FLOATS_PER_VERTEX,
+            stride: Int = FLOATS_PER_VERTEX,
             wheelAnchors: List<CarWheelAnchor>? = null,
             wheelHalfWidth: Float = 0.11f,
             wheelRadius: Float = 0.33f

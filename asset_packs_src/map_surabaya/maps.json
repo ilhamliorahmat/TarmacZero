@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 2,
+  "maps": [
+    {
+      "id": "surabaya",
+      "numericId": 7,
+      "displayName": "Surabaya",
+      "targetLengthM": 12000,
+      "roadHalfWidth": 6.0,
+      "hasHills": false,
+      "skipEmbankments": false,
+      "seed": 707,
+      "defaultSlopePct": 24,
+      "biome": "surabaya",
+      "weather": "harbor_haze",
+      "elevation": {
+        "kind": "flat",
+        "baseOffset": 4.5,
+        "minElev": 0
+      },
+      "rawPts": [
+        [-0.44, -0.78], [0.00, -0.82], [0.42, -0.78], [0.54, -0.46],
+        [0.44, -0.14], [0.22, 0.04], [0.46, 0.28], [0.44, 0.70],
+        [0.14, 0.88], [-0.22, 0.84], [-0.46, 0.60], [-0.34, 0.24],
+        [-0.50, -0.06], [-0.48, -0.42]
+      ],
+      "surfaceZones": [
+        { "t0": 0.00, "t1": 0.50, "surface": "surabaya_asphalt" },
+        { "t0": 0.50, "t1": 0.64, "surface": "cobblestone" },
+        { "t0": 0.64, "t1": 1.00, "surface": "surabaya_asphalt" }
+      ],
+      "shortcuts": [
+        { "tA": 0.18, "tB": 0.30, "surface": "concrete", "label": "KENJERAN CUT" },
+        { "tA": 0.48, "tB": 0.60, "surface": "concrete", "label": "KOTA LAMA ALLEY" },
+        { "tA": 0.62, "tB": 0.74, "surface": "concrete", "label": "PORT ALLEY CUT" }
+      ],
+      "jump": {
+        "launchStartT": 0.040,
+        "gapStartT": 0.057,
+        "gapEndT": 0.073,
+        "landEndT": 0.090,
+        "launchPeakY": 13.5,
+        "landCatchY": 12.0,
+        "airApexAddY": 8.8,
+        "waterY": -4.5,
+        "channelHalfWidth": 105,
+        "channelPerpHalf": 1800,
+        "badge": "SURAMADU JUMP!",
+        "pierColor": "#94a3b8",
+        "pierDepth": 22,
+        "style": "suramadu_pylons"
+      },
+      "props": [
+        { "type": "tugu_pahlawan", "count": 1, "worldX": -46, "worldZ": 649, "label": "Tugu Pahlawan" },
+        { "type": "sura_baya", "count": 1, "worldX": 93, "worldZ": -603, "label": "Sura Baya" },
+        { "type": "skyscrapers", "count": 56, "minOffset": 34, "maxOffset": 145 },
+        { "type": "colonial_buildings", "count": 48, "minOffset": 28, "maxOffset": 110 },
+        { "type": "streetlights", "count": 90, "minOffset": 9, "maxOffset": 11 }
+      ]
+    }
+  ]
+}

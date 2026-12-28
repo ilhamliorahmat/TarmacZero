@@ -5,7 +5,10 @@ import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.example.game.assets.AssetSlot
 import com.example.game.assets.LoadedAssetSnapshot
+import com.example.game.model.CarCatalog
 import com.example.game.model.CarRenderState
+import com.example.game.model.ProceduralCarBlueprint
+import com.example.game.model.ProceduralCarBlueprints
 import com.example.game.model.RenderMode
 import com.example.game.model.RenderSnapshot
 import com.example.game.model.ShaderTier
@@ -71,9 +74,11 @@ class GlRaceRenderer(
 ) : GLSurfaceView.Renderer {
 
     private var shader: ShaderProgram? = null
-    private var carMeshes: CarMeshSet? = null
+    private val carMeshesById = mutableMapOf<String, CarMeshSet>()
+    private var lastCarBlueprintRevision: Int = -1
+    private var activeCarBlueprints: Map<String, ProceduralCarBlueprint> = emptyMap()
     private var garagePlatform: GlMesh? = null
-    private val trackMeshes = mutableMapOf<Pair<TrackId, TrackBiome>, TrackMeshBundle>()
+    private val trackMeshes = mutableMapOf<Triple<TrackId, TrackBiome, Int>, TrackMeshBundle>()
     private val offscreenTarget = OffscreenRenderTarget()
     private val weatherRenderer = WeatherEffectRenderer()
     private var importedAssets: ImportedAssetGpuSet? = null
@@ -125,15 +130,17 @@ class GlRaceRenderer(
 
         shader = ShaderProgram()
         weatherRenderer.initGl()
-        carMeshes = ProceduralGeometryFactory.buildCarMeshes()
+        carMeshesById.values.forEach { it.release() }
+        carMeshesById.clear()
+        lastCarBlueprintRevision = -1
         garagePlatform = ProceduralGeometryFactory.buildGaragePlatform()
         importedAssets?.release()
         importedAssets = null
         trackMeshes.values.forEach { it.release() }
         trackMeshes.clear()
-        val initialTrack = TrackId.SUNLINE_OVAL
+        val initialTrack = TrackId.HIGHLAND
         val initialBiome = initialTrack.defaultBiome
-        trackMeshes[initialTrack to initialBiome] = ProceduralGeometryFactory.buildTrackMesh(
+        trackMeshes[Triple(initialTrack, initialBiome, -1)] = ProceduralGeometryFactory.buildTrackMesh(
             TrackGenerator.getTrack(initialTrack),
             initialBiome
         )
@@ -160,7 +167,6 @@ class GlRaceRenderer(
         val snap = onAdvanceFrame(frameDt)
         val s = shader ?: return
         if (!s.isValid) return
-        val cars = carMeshes ?: return
         val gfx = snap.graphics
 
         syncImportedAssetsIfNeeded(snap.assets)
@@ -183,9 +189,9 @@ class GlRaceRenderer(
         GLES30.glUniform1f(s.uGlowEnabled, if (gfx.glowEffectsEnabled) 1f else 0f)
 
         when (snap.mode) {
-            RenderMode.GARAGE_PREVIEW -> drawGarage(s, cars, snap)
-            RenderMode.MENU_ORBIT -> drawWorldScene(s, cars, snap, isMenuOrbit = true, frameDt = frameDt)
-            RenderMode.RACE_CHASE -> drawWorldScene(s, cars, snap, isMenuOrbit = false, frameDt = frameDt)
+            RenderMode.GARAGE_PREVIEW -> drawGarage(s, snap)
+            RenderMode.MENU_ORBIT -> drawWorldScene(s, snap, isMenuOrbit = true, frameDt = frameDt)
+            RenderMode.RACE_CHASE -> drawWorldScene(s, snap, isMenuOrbit = false, frameDt = frameDt)
         }
 
         offscreenTarget.finishAndBlitToScreen()
@@ -218,28 +224,57 @@ class GlRaceRenderer(
         }
     }
 
-    private fun ensureTrackMesh(trackId: TrackId, biome: TrackBiome): TrackMeshBundle {
-        return trackMeshes.getOrPut(trackId to biome) {
-            ProceduralGeometryFactory.buildTrackMesh(TrackGenerator.getTrack(trackId), biome)
+    private fun ensureTrackMesh(
+        trackId: TrackId,
+        biome: TrackBiome,
+        dlcRecipes: Map<String, com.example.game.model.TrackRecipe>,
+        slopePct: Float?
+    ): TrackMeshBundle {
+        val slopeKey = slopePct?.let { (it.coerceIn(5f, 40f) * 10f).toInt() } ?: -1
+        return trackMeshes.getOrPut(Triple(trackId, biome, slopeKey)) {
+            ProceduralGeometryFactory.buildTrackMesh(
+                TrackGenerator.getTrack(trackId, dlcRecipes, slopePct),
+                biome
+            )
         }
     }
 
     private fun syncImportedAssetsIfNeeded(snapshot: LoadedAssetSnapshot) {
         val currentRev = importedAssets?.revision ?: -1
-        if (snapshot.revision == currentRev) return
-        importedAssets?.release()
-        importedAssets = if (
-            snapshot.meshes.isEmpty() &&
-            snapshot.textures.isEmpty() &&
-            snapshot.carMeshesById.isEmpty()
-        ) {
-            ImportedAssetGpuSet(snapshot.revision, emptyMap(), emptyMap())
-        } else {
-            ImportedAssetGpuSet.upload(snapshot)
+        if (snapshot.revision != currentRev) {
+            importedAssets?.release()
+            importedAssets = if (snapshot.textures.isEmpty()) {
+                ImportedAssetGpuSet(snapshot.revision, emptyMap())
+            } else {
+                ImportedAssetGpuSet.upload(snapshot)
+            }
+        }
+        if (snapshot.revision != lastCarBlueprintRevision) {
+            carMeshesById.values.forEach { it.release() }
+            carMeshesById.clear()
+            // Also evict non-built-in track meshes when DLC packs reload
+            val iter = trackMeshes.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                if (!entry.key.first.isBuiltIn) {
+                    entry.value.release()
+                    iter.remove()
+                }
+            }
+            activeCarBlueprints = snapshot.carBlueprintsById
+            lastCarBlueprintRevision = snapshot.revision
         }
     }
 
-    private fun drawGarage(s: ShaderProgram, cars: CarMeshSet, snap: RenderSnapshot) {
+    private fun carMeshFor(carId: String): Pair<CarMeshSet, ProceduralCarBlueprint> {
+        val bp = ProceduralCarBlueprints.forCar(carId, activeCarBlueprints)
+        val mesh = carMeshesById.getOrPut(carId) {
+            ProceduralCarBuilder.buildRaw(bp).toGlMeshSet()
+        }
+        return mesh to bp
+    }
+
+    private fun drawGarage(s: ShaderProgram, snap: RenderSnapshot) {
         GLES30.glClearColor(0.06f, 0.085f, 0.115f, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
@@ -292,12 +327,11 @@ class GlRaceRenderer(
             skinId = snap.garageCarId,
             tintArgb = snap.garageTintArgb
         )
-        drawCar(s, cars, previewCar)
+        drawCar(s, previewCar)
     }
 
     private fun drawWorldScene(
         s: ShaderProgram,
-        cars: CarMeshSet,
         snap: RenderSnapshot,
         isMenuOrbit: Boolean,
         frameDt: Float
@@ -308,7 +342,7 @@ class GlRaceRenderer(
         GLES30.glClearColor(sky.r, sky.g, sky.b, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        val trackBundle = ensureTrackMesh(snap.trackId, biome)
+        val trackBundle = ensureTrackMesh(snap.trackId, biome, snap.assets.mapRecipesById, snap.slopePct)
         val weather = snap.weather
         val distParams = RenderDistanceMath.compute(
             baseFarClip = trackBundle.recommendedFarClip,
@@ -333,7 +367,7 @@ class GlRaceRenderer(
         Matrix.perspectiveM(projMatrix, 0, fov, aspectRatio, 0.35f, distParams.farClip)
 
         if (isMenuOrbit) {
-            val track = TrackGenerator.getTrack(snap.trackId)
+            val track = TrackGenerator.getTrack(snap.trackId, snap.assets.mapRecipesById, snap.slopePct)
             val anchor = track.sampleAt(0).position
             val orbitAngle = snap.menuTimeSec * 0.28f
             camPosX = anchor.x + sin(orbitAngle) * 12.5f
@@ -433,8 +467,7 @@ class GlRaceRenderer(
             drawMesh(s, chunk.mesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
         }
 
-        // Distance-culled trackside decorative props
-        val extProps = importedAssets?.meshes
+        // Distance-culled trackside procedural props
         val propLimit = (distParams.fogEnd + 85f).coerceAtMost(chunkFar + 40f)
         val propLimitSq = propLimit * propLimit
         for (anchor in trackBundle.propAnchors) {
@@ -446,29 +479,15 @@ class GlRaceRenderer(
             Matrix.rotateM(propModelMatrix, 0, anchor.yawDeg, 0f, 1f, 0f)
             Matrix.scaleM(propModelMatrix, 0, anchor.scale, anchor.scale, anchor.scale)
 
-            val customProp = extProps?.get(anchor.slot)
-            if (customProp != null) {
-                drawMesh(
-                    s,
-                    customProp.mesh,
-                    propModelMatrix,
-                    tintArgb = null,
-                    brakeGlow = 0f,
-                    texture = customProp.texture,
-                    roughness = customProp.roughness,
-                    metallic = customProp.metallic
-                )
-            } else {
-                val fallback = when (anchor.slot) {
-                    AssetSlot.TREE -> trackBundle.treeFallbackMesh
-                    AssetSlot.ROCK -> trackBundle.rockFallbackMesh
-                    AssetSlot.PYLON -> trackBundle.pylonFallbackMesh
-                    AssetSlot.GRANDSTAND -> trackBundle.grandstandFallbackMesh
-                    else -> null
-                }
-                if (fallback != null) {
-                    drawMesh(s, fallback, propModelMatrix, tintArgb = null, brakeGlow = 0f)
-                }
+            val propMesh = when (anchor.slot) {
+                AssetSlot.TREE -> trackBundle.treeFallbackMesh
+                AssetSlot.ROCK -> trackBundle.rockFallbackMesh
+                AssetSlot.PYLON -> trackBundle.pylonFallbackMesh
+                AssetSlot.GRANDSTAND -> trackBundle.grandstandFallbackMesh
+                else -> null
+            }
+            if (propMesh != null) {
+                drawMesh(s, propMesh, propModelMatrix, tintArgb = null, brakeGlow = 0f)
             }
         }
 
@@ -482,7 +501,7 @@ class GlRaceRenderer(
         }
 
         for (car in snap.cars) {
-            drawCar(s, cars, car)
+            drawCar(s, car)
         }
 
         weatherTimeSec += frameDt
@@ -490,94 +509,39 @@ class GlRaceRenderer(
         weatherRenderer.draw(vpMatrix, camPosX, camPosY, camPosZ, weather, weatherTimeSec)
     }
 
-    private fun drawCar(s: ShaderProgram, meshes: CarMeshSet, car: CarRenderState) {
+    private fun drawCar(s: ShaderProgram, car: CarRenderState) {
+        val (meshes, bp) = carMeshFor(car.skinId)
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, car.x, car.y + 0.04f, car.z)
         Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.headingYaw.toDouble()).toFloat(), 0f, 1f, 0f)
         Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.pitch.toDouble()).toFloat(), 1f, 0f, 0f)
         Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.roll.toDouble()).toFloat(), 0f, 0f, 1f)
 
-        val assets = importedAssets
-        val customCarSkin = if (car.skinId != com.example.game.model.CarCatalog.STARTER_CAR_ID) {
-            assets?.carMeshesById?.get(car.skinId) ?: assets?.meshes?.get(AssetSlot.CAR_SKIN)
+        val bodyColor = if (car.skinId == CarCatalog.STARTER_CAR_ID) {
+            car.bodyColorArgb
         } else {
-            null
+            car.tintArgb ?: car.bodyColorArgb
         }
-        val customWheel = if (car.skinId != com.example.game.model.CarCatalog.STARTER_CAR_ID) {
-            assets?.wheelMeshesById?.get(car.skinId) ?: assets?.meshes?.get(AssetSlot.WHEEL)
-        } else {
-            null
-        }
-
-        if (customCarSkin != null) {
-            val useTintOverlay = car.tintArgb != null
-            drawMesh(
-                s,
-                customCarSkin.mesh,
-                modelMatrix,
-                tintArgb = car.tintArgb ?: if (customCarSkin.texture == null) car.bodyColorArgb else null,
-                brakeGlow = if (car.braking) 0.14f else 0f,
-                texture = customCarSkin.texture,
-                roughness = customCarSkin.roughness,
-                metallic = customCarSkin.metallic,
-                tintStrength = if (useTintOverlay) 0.42f else if (customCarSkin.texture == null) 1f else 0f
-            )
-            // Subtle rear brake glow indicator visible on GLB cars
-            if (car.braking) {
-                drawMesh(
-                    s,
-                    meshes.brakeLightMesh,
-                    modelMatrix,
-                    tintArgb = null,
-                    brakeGlow = 0.72f
-                )
-            }
-        } else {
-            drawMesh(s, meshes.bodyMesh, modelMatrix, tintArgb = car.bodyColorArgb, brakeGlow = 0f)
-            drawMesh(s, meshes.accentMesh, modelMatrix, tintArgb = car.accentColorArgb, brakeGlow = 0f)
-            drawMesh(s, meshes.trimMesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
-            drawMesh(
-                s,
-                meshes.brakeLightMesh,
-                modelMatrix,
-                tintArgb = null,
-                brakeGlow = if (car.braking) 0.85f else 0.06f
-            )
-        }
+        drawMesh(s, meshes.bodyMesh, modelMatrix, tintArgb = bodyColor, brakeGlow = 0f)
+        drawMesh(s, meshes.accentMesh, modelMatrix, tintArgb = car.accentColorArgb, brakeGlow = 0f)
+        drawMesh(s, meshes.trimMesh, modelMatrix, tintArgb = null, brakeGlow = 0f)
+        drawMesh(
+            s,
+            meshes.brakeLightMesh,
+            modelMatrix,
+            tintArgb = null,
+            brakeGlow = if (car.braking) 0.85f else 0.06f
+        )
 
         val wheelSteerDeg = Math.toDegrees(car.wheelSteer.toDouble()).toFloat()
         val wheelSpinDeg = Math.toDegrees(car.wheelSpin.toDouble()).toFloat()
-        val packAnchors = if (customCarSkin != null) assets?.wheelAnchorsById?.get(car.skinId) else null
-        val corners = if (packAnchors != null && packAnchors.size == 4) {
-            packAnchors.map { floatArrayOf(it.x, it.y, it.z, if (it.isFront) 1f else 0f) }.toTypedArray()
-        } else {
-            arrayOf(
-                floatArrayOf(0.78f, 0.33f, 1.25f, 1f),
-                floatArrayOf(-0.78f, 0.33f, 1.25f, 1f),
-                floatArrayOf(0.78f, 0.33f, -1.25f, 0f),
-                floatArrayOf(-0.78f, 0.33f, -1.25f, 0f)
-            )
-        }
-        for (c in corners) {
-            Matrix.translateM(wheelModelMatrix, 0, modelMatrix, 0, c[0], c[1], c[2])
-            if (c[3] > 0.5f) {
+        for (a in bp.wheelAnchors()) {
+            Matrix.translateM(wheelModelMatrix, 0, modelMatrix, 0, a.x, a.y, a.z)
+            if (a.isFront) {
                 Matrix.rotateM(wheelModelMatrix, 0, wheelSteerDeg, 0f, 1f, 0f)
             }
             Matrix.rotateM(wheelModelMatrix, 0, wheelSpinDeg, 1f, 0f, 0f)
-            if (customWheel != null) {
-                drawMesh(
-                    s,
-                    customWheel.mesh,
-                    wheelModelMatrix,
-                    tintArgb = null,
-                    brakeGlow = 0f,
-                    texture = customWheel.texture,
-                    roughness = customWheel.roughness,
-                    metallic = customWheel.metallic
-                )
-            } else {
-                drawMesh(s, meshes.wheelMesh, wheelModelMatrix, tintArgb = null, brakeGlow = 0f)
-            }
+            drawMesh(s, meshes.wheelMesh, wheelModelMatrix, tintArgb = null, brakeGlow = 0f)
         }
     }
 

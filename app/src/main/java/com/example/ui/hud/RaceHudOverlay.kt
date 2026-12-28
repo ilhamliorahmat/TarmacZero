@@ -76,9 +76,12 @@ fun RaceHudOverlay(
     hud: RaceHudSnapshot,
     inputManager: InputManager,
     onPauseClick: () -> Unit,
-    onRecenterSensor: () -> Unit = {}
+    onRecenterSensor: () -> Unit = {},
+    mapRecipesById: Map<String, com.example.game.model.TrackRecipe> = emptyMap()
 ) {
-    val trackDef = remember(hud.trackId) { TrackGenerator.getTrack(hud.trackId) }
+    val trackDef = remember(hud.trackId, mapRecipesById) {
+        TrackGenerator.getTrack(hud.trackId, mapRecipesById)
+    }
     val slant = rememberSlantShape(8.dp)
     val chamferSmall = rememberChamferShape(8.dp)
     val controlsVisible = hud.phase == RacePhase.RACING || hud.phase == RacePhase.COUNTDOWN
@@ -313,6 +316,15 @@ fun RaceHudOverlay(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                     )
                 }
+            } else if (hud.airborne || !hud.jumpBadge.isNullOrBlank()) {
+                TarmacPanel(borderColor = AmberGold, cut = 8.dp) {
+                    Text(
+                        text = hud.jumpBadge?.uppercase() ?: "AIRBORNE!",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontStyle = FontStyle.Italic),
+                        color = AmberGold,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 
@@ -359,19 +371,43 @@ fun RaceHudOverlay(
                 modifier = Modifier.padding(bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (hud.drifting) {
-                    Box(
-                        modifier = Modifier
-                            .clip(slant)
-                            .background(AmberGold)
-                            .padding(horizontal = 8.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = "DRIFT",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TarmacDeep
-                        )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (hud.shortcutActive) {
+                        Box(
+                            modifier = Modifier
+                                .clip(slant)
+                                .background(RacingGreen)
+                                .padding(horizontal = 7.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "SHORTCUT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TarmacDeep
+                            )
+                        }
                     }
+                    if (hud.drifting) {
+                        Box(
+                            modifier = Modifier
+                                .clip(slant)
+                                .background(AmberGold)
+                                .padding(horizontal = 8.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "DRIFT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TarmacDeep
+                            )
+                        }
+                    }
+                }
+                if (hud.activeSurfaceLabel.isNotBlank()) {
+                    Text(
+                        text = hud.activeSurfaceLabel.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                        color = AmberGold.copy(alpha = 0.9f),
+                        maxLines = 1
+                    )
                 }
                 Text(
                     text = hud.speedKmh.toString().padStart(3, '0'),

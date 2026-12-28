@@ -1,0 +1,8 @@
+{
+  "packId": "map_harbor",
+  "name": "Harbor",
+  "version": "2.0.0",
+  "category": "maps",
+  "minAppVersion": "0.2.3.0",
+  "description": "12 km flat container port loop with mist and split-quay Sea Jump."
+}

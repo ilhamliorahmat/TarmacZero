@@ -25,6 +25,7 @@ enum class RenderMode {
 data class RGB(val r: Float, val g: Float, val b: Float)
 
 enum class TrackSurface(
+    val key: String,
     val displayName: String,
     val roadA: RGB,
     val roadB: RGB,
@@ -33,57 +34,59 @@ enum class TrackSurface(
     val showCenterDash: Boolean,
     val curbBlendToSurface: Float
 ) {
-    ASPHALT(
-        displayName = "Asphalt",
-        roadA = RGB(0.17f, 0.18f, 0.21f),
-        roadB = RGB(0.20f, 0.21f, 0.24f),
-        edgeLine = RGB(0.88f, 0.90f, 0.92f),
-        centerLine = RGB(0.94f, 0.95f, 0.96f),
-        showCenterDash = true,
-        curbBlendToSurface = 0f
-    ),
-    TARMACADAM(
-        displayName = "Tarmacadam",
-        roadA = RGB(0.26f, 0.26f, 0.28f),
-        roadB = RGB(0.31f, 0.30f, 0.31f),
-        edgeLine = RGB(0.76f, 0.75f, 0.71f),
-        centerLine = RGB(0.88f, 0.74f, 0.32f),
-        showCenterDash = true,
-        curbBlendToSurface = 0.22f
-    ),
-    DIRT(
-        displayName = "Dirt",
-        roadA = RGB(0.56f, 0.37f, 0.21f),
-        roadB = RGB(0.62f, 0.42f, 0.25f),
-        edgeLine = RGB(0.46f, 0.30f, 0.17f),
-        centerLine = RGB(0.64f, 0.46f, 0.28f),
-        showCenterDash = false,
-        curbBlendToSurface = 0.55f
-    ),
-    SNOW(
-        displayName = "Snow",
-        roadA = RGB(0.80f, 0.85f, 0.91f),
-        roadB = RGB(0.87f, 0.91f, 0.96f),
-        edgeLine = RGB(0.50f, 0.60f, 0.72f),
-        centerLine = RGB(0.70f, 0.78f, 0.86f),
-        showCenterDash = false,
-        curbBlendToSurface = 0.38f
-    )
+    ASPHALT("asphalt", "Asphalt", RGB(0.17f, 0.18f, 0.21f), RGB(0.20f, 0.21f, 0.24f), RGB(0.88f, 0.90f, 0.92f), RGB(0.94f, 0.95f, 0.96f), true, 0f),
+    TARMACADAM("tarmacadam", "Tarmacadam", RGB(0.18f, 0.19f, 0.22f), RGB(0.22f, 0.23f, 0.26f), RGB(0.89f, 0.91f, 0.94f), RGB(0.92f, 0.70f, 0.04f), true, 0.16f),
+    GRAVEL("gravel", "Pebble Gravel", RGB(0.55f, 0.48f, 0.39f), RGB(0.49f, 0.42f, 0.33f), RGB(0.42f, 0.35f, 0.27f), RGB(0.58f, 0.50f, 0.40f), false, 0.52f),
+    CONCRETE("concrete", "Concrete", RGB(0.60f, 0.64f, 0.68f), RGB(0.54f, 0.58f, 0.62f), RGB(0.94f, 0.96f, 0.97f), RGB(0.28f, 0.33f, 0.41f), false, 0.08f),
+    MOSSY_TARMAC("mossy_tarmac", "Mossy Tarmac", RGB(0.15f, 0.18f, 0.16f), RGB(0.19f, 0.24f, 0.19f), RGB(0.82f, 0.98f, 0.90f), RGB(0.92f, 0.70f, 0.04f), true, 0.34f),
+    MUDDY_CLAY("muddy_clay", "Muddy Clay", RGB(0.36f, 0.25f, 0.16f), RGB(0.31f, 0.21f, 0.13f), RGB(0.26f, 0.18f, 0.11f), RGB(0.40f, 0.29f, 0.19f), false, 0.60f),
+    COASTAL_ASPHALT("coastal_asphalt", "Coastal Asphalt", RGB(0.28f, 0.30f, 0.32f), RGB(0.32f, 0.34f, 0.36f), RGB(0.97f, 0.98f, 0.99f), RGB(0.99f, 0.94f, 0.54f), true, 0.20f),
+    BOARDWALK("boardwalk", "Boardwalk", RGB(0.56f, 0.42f, 0.28f), RGB(0.49f, 0.36f, 0.23f), RGB(0.99f, 0.94f, 0.54f), RGB(0.32f, 0.22f, 0.13f), false, 0.25f),
+    WET_SAND("wet_sand", "Wet Sand", RGB(0.66f, 0.55f, 0.38f), RGB(0.60f, 0.50f, 0.33f), RGB(0.54f, 0.44f, 0.29f), RGB(0.70f, 0.58f, 0.40f), false, 0.65f),
+    GOLDEN_SAND("golden_sand", "Golden Sand", RGB(0.79f, 0.63f, 0.35f), RGB(0.73f, 0.57f, 0.31f), RGB(0.66f, 0.50f, 0.26f), RGB(0.84f, 0.68f, 0.40f), false, 0.72f),
+    CITY_ASPHALT("city_asphalt", "City Asphalt", RGB(0.12f, 0.15f, 0.18f), RGB(0.15f, 0.18f, 0.22f), RGB(0.97f, 0.98f, 0.99f), RGB(0.98f, 0.80f, 0.08f), true, 0.0f),
+    BUSWAY_ASPHALT("busway_asphalt", "Busway Corridor", RGB(0.28f, 0.13f, 0.15f), RGB(0.15f, 0.17f, 0.21f), RGB(0.98f, 0.80f, 0.08f), RGB(0.97f, 0.98f, 0.99f), true, 0.0f),
+    SURABAYA_ASPHALT("surabaya_asphalt", "Port Asphalt", RGB(0.21f, 0.23f, 0.26f), RGB(0.25f, 0.27f, 0.30f), RGB(0.94f, 0.96f, 0.98f), RGB(0.96f, 0.62f, 0.04f), true, 0.08f),
+    COBBLESTONE("cobblestone", "Tunjungan Brick", RGB(0.42f, 0.33f, 0.26f), RGB(0.35f, 0.29f, 0.24f), RGB(0.99f, 0.95f, 0.78f), RGB(0.54f, 0.43f, 0.34f), false, 0.28f),
+    DESERT_HIGHWAY("desert_highway", "Desert Highway", RGB(0.23f, 0.22f, 0.20f), RGB(0.28f, 0.25f, 0.22f), RGB(0.99f, 0.95f, 0.78f), RGB(0.96f, 0.62f, 0.04f), true, 0.28f),
+    FROST_TARMAC("frost_tarmac", "Frost Tarmac", RGB(0.20f, 0.25f, 0.30f), RGB(0.26f, 0.31f, 0.38f), RGB(0.88f, 0.95f, 1.00f), RGB(0.98f, 0.45f, 0.09f), true, 0.24f),
+    SNOW_ICE("snow_ice", "Glare Ice", RGB(0.49f, 0.66f, 0.77f), RGB(0.60f, 0.75f, 0.85f), RGB(0.86f, 0.94f, 0.99f), RGB(0.75f, 0.86f, 0.94f), false, 0.45f);
+
+    companion object {
+        fun fromKey(raw: String?): TrackSurface {
+            val clean = raw?.trim()?.lowercase() ?: return TARMACADAM
+            return entries.firstOrNull { it.key == clean || it.name.lowercase() == clean } ?: TARMACADAM
+        }
+    }
 }
 
 enum class TrackWeather(
+    val key: String,
     val displayName: String,
     val fogStartScale: Float,
     val fogEndScale: Float
 ) {
-    CLEAR("Clear", 1.0f, 1.0f),
-    MIST("Mist", 0.72f, 0.78f),
-    LIGHT_RAIN("Light Rain", 0.80f, 0.84f),
-    SNOWFALL("Snowfall", 0.66f, 0.74f),
-    DUST_WIND("Dust Wind", 0.70f, 0.78f)
+    CLEAR("none", "Clear", 1.0f, 1.0f),
+    LIGHT_RAIN("rain", "Rain", 0.78f, 0.84f),
+    MONSOON("monsoon", "Monsoon", 0.62f, 0.70f),
+    NIGHT_RAIN("night_rain", "Night Rain", 0.68f, 0.76f),
+    MIST("fog", "Mist/Fog", 0.66f, 0.74f),
+    SEA_SPRAY("spray", "Sea Spray", 0.82f, 0.88f),
+    DUST_WIND("dust", "Dust", 0.72f, 0.80f),
+    HARBOR_HAZE("harbor_haze", "Harbor Haze", 0.76f, 0.84f),
+    SANDSTORM("sandstorm", "Sandstorm", 0.56f, 0.66f),
+    SNOWFALL("snow", "Snowfall", 0.64f, 0.74f);
+
+    companion object {
+        fun fromKey(raw: String?): TrackWeather {
+            val clean = raw?.trim()?.lowercase() ?: return CLEAR
+            return entries.firstOrNull { it.key == clean || it.name.lowercase() == clean } ?: CLEAR
+        }
+    }
 }
 
 enum class TrackBiome(
+    val key: String,
     val displayName: String,
     val sky: RGB,
     val fogStart: Float,
@@ -103,128 +106,132 @@ enum class TrackBiome(
     val cornerCurbA: RGB,
     val cornerCurbB: RGB,
     val pylonLamp: RGB,
-    val gantryAccent: RGB
+    val gantryAccent: RGB,
+    val waterColor: RGB = RGB(0.09f, 0.37f, 0.54f),
+    val minimapAccentArgb: Int = 0xFF4ADE80.toInt()
 ) {
-    SUNLIT(
-        displayName = "Sunlit",
-        sky = RGB(0.55f, 0.74f, 0.90f),
-        fogStart = 120f,
-        fogEnd = 460f,
-        lightX = 0.44f, lightY = 0.84f, lightZ = -0.32f,
-        ground = RGB(0.26f, 0.43f, 0.22f),
-        shoulderA = RGB(0.32f, 0.50f, 0.24f),
-        shoulderB = RGB(0.28f, 0.46f, 0.22f),
-        mountainA = RGB(0.42f, 0.48f, 0.40f),
-        mountainB = RGB(0.36f, 0.43f, 0.37f),
-        foliageA = RGB(0.18f, 0.44f, 0.20f),
-        foliageB = RGB(0.23f, 0.52f, 0.23f),
-        straightCurbA = RGB(0.95f, 0.44f, 0.12f),
-        straightCurbB = RGB(0.92f, 0.93f, 0.95f),
-        cornerCurbA = RGB(0.88f, 0.19f, 0.18f),
-        cornerCurbB = RGB(0.95f, 0.96f, 0.96f),
-        pylonLamp = RGB(0.98f, 0.62f, 0.20f),
-        gantryAccent = RGB(0.99f, 0.42f, 0.10f)
+    HIGHLAND(
+        key = "highland", displayName = "Highland",
+        sky = RGB(0.61f, 0.70f, 0.76f), fogStart = 120f, fogEnd = 520f,
+        lightX = 0.42f, lightY = 0.82f, lightZ = -0.36f,
+        ground = RGB(0.32f, 0.45f, 0.33f), shoulderA = RGB(0.29f, 0.42f, 0.30f), shoulderB = RGB(0.26f, 0.38f, 0.27f),
+        mountainA = RGB(0.38f, 0.45f, 0.42f), mountainB = RGB(0.46f, 0.53f, 0.48f),
+        foliageA = RGB(0.18f, 0.42f, 0.22f), foliageB = RGB(0.31f, 0.58f, 0.26f),
+        straightCurbA = RGB(0.86f, 0.15f, 0.15f), straightCurbB = RGB(0.97f, 0.98f, 0.99f),
+        cornerCurbA = RGB(0.86f, 0.15f, 0.15f), cornerCurbB = RGB(0.97f, 0.98f, 0.99f),
+        pylonLamp = RGB(0.96f, 0.92f, 0.82f), gantryAccent = RGB(0.29f, 0.87f, 0.50f),
+        minimapAccentArgb = 0xFF4ADE80.toInt()
     ),
-    ALPINE(
-        displayName = "Alpine",
-        sky = RGB(0.62f, 0.76f, 0.86f),
-        fogStart = 100f,
-        fogEnd = 420f,
-        lightX = -0.38f, lightY = 0.78f, lightZ = 0.48f,
-        ground = RGB(0.22f, 0.33f, 0.27f),
-        shoulderA = RGB(0.27f, 0.39f, 0.31f),
-        shoulderB = RGB(0.32f, 0.37f, 0.34f),
-        mountainA = RGB(0.40f, 0.45f, 0.50f),
-        mountainB = RGB(0.62f, 0.67f, 0.72f),
-        foliageA = RGB(0.12f, 0.30f, 0.20f),
-        foliageB = RGB(0.16f, 0.37f, 0.24f),
-        straightCurbA = RGB(0.22f, 0.58f, 0.88f),
-        straightCurbB = RGB(0.90f, 0.93f, 0.96f),
-        cornerCurbA = RGB(0.85f, 0.20f, 0.22f),
-        cornerCurbB = RGB(0.94f, 0.95f, 0.97f),
-        pylonLamp = RGB(0.88f, 0.94f, 1.00f),
-        gantryAccent = RGB(0.22f, 0.64f, 0.92f)
+    MESA(
+        key = "mesa", displayName = "Mesa",
+        sky = RGB(0.85f, 0.64f, 0.47f), fogStart = 130f, fogEnd = 540f,
+        lightX = 0.60f, lightY = 0.68f, lightZ = -0.42f,
+        ground = RGB(0.72f, 0.40f, 0.24f), shoulderA = RGB(0.66f, 0.36f, 0.22f), shoulderB = RGB(0.61f, 0.32f, 0.18f),
+        mountainA = RGB(0.74f, 0.38f, 0.23f), mountainB = RGB(0.58f, 0.28f, 0.16f),
+        foliageA = RGB(0.25f, 0.47f, 0.25f), foliageB = RGB(0.34f, 0.59f, 0.33f),
+        straightCurbA = RGB(0.92f, 0.35f, 0.05f), straightCurbB = RGB(1.00f, 0.95f, 0.78f),
+        cornerCurbA = RGB(0.92f, 0.35f, 0.05f), cornerCurbB = RGB(1.00f, 0.95f, 0.78f),
+        pylonLamp = RGB(1.00f, 0.82f, 0.42f), gantryAccent = RGB(0.98f, 0.57f, 0.24f),
+        minimapAccentArgb = 0xFFFB923C.toInt()
     ),
-    CANYON(
-        displayName = "Canyon",
-        sky = RGB(0.88f, 0.72f, 0.55f),
-        fogStart = 110f,
-        fogEnd = 440f,
-        lightX = 0.62f, lightY = 0.66f, lightZ = -0.42f,
-        ground = RGB(0.62f, 0.42f, 0.27f),
-        shoulderA = RGB(0.68f, 0.46f, 0.29f),
-        shoulderB = RGB(0.58f, 0.39f, 0.24f),
-        mountainA = RGB(0.64f, 0.34f, 0.22f),
-        mountainB = RGB(0.52f, 0.28f, 0.19f),
-        foliageA = RGB(0.38f, 0.42f, 0.22f),
-        foliageB = RGB(0.46f, 0.46f, 0.24f),
-        straightCurbA = RGB(0.95f, 0.66f, 0.14f),
-        straightCurbB = RGB(0.26f, 0.24f, 0.22f),
-        cornerCurbA = RGB(0.94f, 0.38f, 0.12f),
-        cornerCurbB = RGB(0.95f, 0.90f, 0.80f),
-        pylonLamp = RGB(1.00f, 0.78f, 0.32f),
-        gantryAccent = RGB(0.96f, 0.54f, 0.12f)
+    HARBOR(
+        key = "harbor", displayName = "Harbor",
+        sky = RGB(0.60f, 0.70f, 0.79f), fogStart = 140f, fogEnd = 580f,
+        lightX = 0.38f, lightY = 0.80f, lightZ = -0.46f,
+        ground = RGB(0.38f, 0.43f, 0.47f), shoulderA = RGB(0.34f, 0.39f, 0.43f), shoulderB = RGB(0.32f, 0.36f, 0.40f),
+        mountainA = RGB(0.32f, 0.38f, 0.44f), mountainB = RGB(0.42f, 0.49f, 0.56f),
+        foliageA = RGB(0.85f, 0.47f, 0.02f), foliageB = RGB(0.92f, 0.70f, 0.03f),
+        straightCurbA = RGB(0.01f, 0.52f, 0.78f), straightCurbB = RGB(0.89f, 0.91f, 0.94f),
+        cornerCurbA = RGB(0.01f, 0.52f, 0.78f), cornerCurbB = RGB(0.89f, 0.91f, 0.94f),
+        pylonLamp = RGB(0.92f, 0.96f, 1.00f), gantryAccent = RGB(0.01f, 0.52f, 0.78f),
+        waterColor = RGB(0.09f, 0.37f, 0.54f),
+        minimapAccentArgb = 0xFFF8FAFC.toInt()
     ),
-    TWILIGHT(
-        displayName = "Twilight",
-        sky = RGB(0.22f, 0.20f, 0.34f),
-        fogStart = 85f,
-        fogEnd = 360f,
-        lightX = -0.68f, lightY = 0.42f, lightZ = -0.58f,
-        ground = RGB(0.14f, 0.19f, 0.20f),
-        shoulderA = RGB(0.17f, 0.23f, 0.24f),
-        shoulderB = RGB(0.15f, 0.20f, 0.22f),
-        mountainA = RGB(0.20f, 0.18f, 0.28f),
-        mountainB = RGB(0.32f, 0.22f, 0.30f),
-        foliageA = RGB(0.10f, 0.22f, 0.18f),
-        foliageB = RGB(0.13f, 0.26f, 0.21f),
-        straightCurbA = RGB(0.99f, 0.42f, 0.12f),
-        straightCurbB = RGB(0.24f, 0.28f, 0.34f),
-        cornerCurbA = RGB(0.98f, 0.24f, 0.26f),
-        cornerCurbB = RGB(0.92f, 0.84f, 0.74f),
-        pylonLamp = RGB(1.00f, 0.72f, 0.26f),
-        gantryAccent = RGB(1.00f, 0.45f, 0.14f)
+    JUNGLE(
+        key = "jungle", displayName = "Jungle",
+        sky = RGB(0.36f, 0.49f, 0.44f), fogStart = 95f, fogEnd = 420f,
+        lightX = 0.34f, lightY = 0.76f, lightZ = -0.54f,
+        ground = RGB(0.18f, 0.35f, 0.20f), shoulderA = RGB(0.16f, 0.30f, 0.17f), shoulderB = RGB(0.14f, 0.28f, 0.16f),
+        mountainA = RGB(0.17f, 0.31f, 0.22f), mountainB = RGB(0.24f, 0.42f, 0.26f),
+        foliageA = RGB(0.15f, 0.42f, 0.18f), foliageB = RGB(0.26f, 0.56f, 0.22f),
+        straightCurbA = RGB(0.09f, 0.64f, 0.29f), straightCurbB = RGB(1.00f, 0.94f, 0.54f),
+        cornerCurbA = RGB(0.09f, 0.64f, 0.29f), cornerCurbB = RGB(1.00f, 0.94f, 0.54f),
+        pylonLamp = RGB(0.86f, 0.98f, 0.88f), gantryAccent = RGB(0.13f, 0.77f, 0.37f),
+        waterColor = RGB(0.12f, 0.43f, 0.38f),
+        minimapAccentArgb = 0xFF22C55E.toInt()
     ),
-    COASTAL(
-        displayName = "Coastal",
-        sky = RGB(0.48f, 0.72f, 0.90f),
-        fogStart = 115f,
-        fogEnd = 460f,
-        lightX = 0.36f, lightY = 0.82f, lightZ = -0.44f,
-        ground = RGB(0.24f, 0.46f, 0.48f),
-        shoulderA = RGB(0.72f, 0.66f, 0.48f),
-        shoulderB = RGB(0.32f, 0.50f, 0.28f),
-        mountainA = RGB(0.34f, 0.50f, 0.56f),
-        mountainB = RGB(0.46f, 0.60f, 0.66f),
-        foliageA = RGB(0.16f, 0.46f, 0.28f),
-        foliageB = RGB(0.22f, 0.54f, 0.30f),
-        straightCurbA = RGB(0.18f, 0.60f, 0.82f),
-        straightCurbB = RGB(0.95f, 0.94f, 0.90f),
-        cornerCurbA = RGB(0.96f, 0.66f, 0.18f),
-        cornerCurbB = RGB(0.96f, 0.96f, 0.94f),
-        pylonLamp = RGB(0.98f, 0.86f, 0.52f),
-        gantryAccent = RGB(0.16f, 0.68f, 0.88f)
+    BEACH(
+        key = "beach", displayName = "Beach",
+        sky = RGB(0.37f, 0.66f, 0.83f), fogStart = 145f, fogEnd = 620f,
+        lightX = 0.48f, lightY = 0.84f, lightZ = -0.26f,
+        ground = RGB(0.78f, 0.68f, 0.47f), shoulderA = RGB(0.74f, 0.64f, 0.43f), shoulderB = RGB(0.71f, 0.60f, 0.39f),
+        mountainA = RGB(0.45f, 0.56f, 0.40f), mountainB = RGB(0.60f, 0.66f, 0.46f),
+        foliageA = RGB(0.18f, 0.48f, 0.20f), foliageB = RGB(0.32f, 0.64f, 0.26f),
+        straightCurbA = RGB(0.05f, 0.65f, 0.91f), straightCurbB = RGB(1.00f, 0.94f, 0.54f),
+        cornerCurbA = RGB(0.05f, 0.65f, 0.91f), cornerCurbB = RGB(1.00f, 0.94f, 0.54f),
+        pylonLamp = RGB(1.00f, 0.95f, 0.78f), gantryAccent = RGB(0.22f, 0.74f, 0.97f),
+        waterColor = RGB(0.05f, 0.55f, 0.66f),
+        minimapAccentArgb = 0xFF38BDF8.toInt()
     ),
-    GLACIER(
-        displayName = "Glacier",
-        sky = RGB(0.72f, 0.82f, 0.92f),
-        fogStart = 90f,
-        fogEnd = 390f,
+    JAKARTA(
+        key = "jakarta", displayName = "Jakarta",
+        sky = RGB(0.06f, 0.09f, 0.16f), fogStart = 95f, fogEnd = 420f,
+        lightX = -0.35f, lightY = 0.65f, lightZ = -0.66f,
+        ground = RGB(0.17f, 0.20f, 0.24f), shoulderA = RGB(0.14f, 0.17f, 0.20f), shoulderB = RGB(0.13f, 0.16f, 0.19f),
+        mountainA = RGB(0.11f, 0.16f, 0.24f), mountainB = RGB(0.16f, 0.23f, 0.34f),
+        foliageA = RGB(0.12f, 0.28f, 0.36f), foliageB = RGB(0.23f, 0.51f, 0.96f),
+        straightCurbA = RGB(0.96f, 0.62f, 0.04f), straightCurbB = RGB(0.06f, 0.09f, 0.16f),
+        cornerCurbA = RGB(0.96f, 0.62f, 0.04f), cornerCurbB = RGB(0.06f, 0.09f, 0.16f),
+        pylonLamp = RGB(1.00f, 0.80f, 0.40f), gantryAccent = RGB(0.98f, 0.80f, 0.08f),
+        waterColor = RGB(0.04f, 0.24f, 0.42f),
+        minimapAccentArgb = 0xFFFACC15.toInt()
+    ),
+    SURABAYA(
+        key = "surabaya", displayName = "Surabaya",
+        sky = RGB(0.85f, 0.58f, 0.35f), fogStart = 135f, fogEnd = 560f,
+        lightX = 0.66f, lightY = 0.56f, lightZ = -0.48f,
+        ground = RGB(0.39f, 0.41f, 0.43f), shoulderA = RGB(0.35f, 0.37f, 0.39f), shoulderB = RGB(0.32f, 0.34f, 0.36f),
+        mountainA = RGB(0.45f, 0.37f, 0.32f), mountainB = RGB(0.58f, 0.48f, 0.38f),
+        foliageA = RGB(0.30f, 0.49f, 0.25f), foliageB = RGB(0.60f, 0.31f, 0.20f),
+        straightCurbA = RGB(0.92f, 0.35f, 0.05f), straightCurbB = RGB(1.00f, 0.95f, 0.78f),
+        cornerCurbA = RGB(0.92f, 0.35f, 0.05f), cornerCurbB = RGB(1.00f, 0.95f, 0.78f),
+        pylonLamp = RGB(1.00f, 0.89f, 0.71f), gantryAccent = RGB(0.98f, 0.75f, 0.14f),
+        waterColor = RGB(0.10f, 0.37f, 0.48f),
+        minimapAccentArgb = 0xFFFBBF24.toInt()
+    ),
+    DESERT(
+        key = "desert", displayName = "Desert",
+        sky = RGB(0.81f, 0.67f, 0.45f), fogStart = 105f, fogEnd = 450f,
+        lightX = 0.58f, lightY = 0.74f, lightZ = -0.34f,
+        ground = RGB(0.76f, 0.60f, 0.33f), shoulderA = RGB(0.72f, 0.55f, 0.30f), shoulderB = RGB(0.68f, 0.51f, 0.27f),
+        mountainA = RGB(0.72f, 0.52f, 0.30f), mountainB = RGB(0.64f, 0.44f, 0.24f),
+        foliageA = RGB(0.24f, 0.52f, 0.22f), foliageB = RGB(0.36f, 0.60f, 0.26f),
+        straightCurbA = RGB(0.92f, 0.70f, 0.03f), straightCurbB = RGB(0.47f, 0.21f, 0.06f),
+        cornerCurbA = RGB(0.92f, 0.70f, 0.03f), cornerCurbB = RGB(0.47f, 0.21f, 0.06f),
+        pylonLamp = RGB(1.00f, 0.88f, 0.52f), gantryAccent = RGB(0.99f, 0.88f, 0.28f),
+        waterColor = RGB(0.05f, 0.55f, 0.66f),
+        minimapAccentArgb = 0xFFFDE047.toInt()
+    ),
+    TUNDRA(
+        key = "tundra", displayName = "Tundra",
+        sky = RGB(0.61f, 0.71f, 0.80f), fogStart = 105f, fogEnd = 460f,
         lightX = -0.44f, lightY = 0.70f, lightZ = 0.52f,
-        ground = RGB(0.82f, 0.88f, 0.94f),
-        shoulderA = RGB(0.74f, 0.81f, 0.89f),
-        shoulderB = RGB(0.88f, 0.92f, 0.97f),
-        mountainA = RGB(0.58f, 0.68f, 0.78f),
-        mountainB = RGB(0.84f, 0.90f, 0.96f),
-        foliageA = RGB(0.18f, 0.32f, 0.34f),
-        foliageB = RGB(0.58f, 0.68f, 0.74f),
-        straightCurbA = RGB(0.24f, 0.62f, 0.94f),
-        straightCurbB = RGB(0.92f, 0.96f, 1.00f),
-        cornerCurbA = RGB(0.92f, 0.28f, 0.26f),
-        cornerCurbB = RGB(0.94f, 0.97f, 1.00f),
-        pylonLamp = RGB(0.76f, 0.92f, 1.00f),
-        gantryAccent = RGB(0.24f, 0.68f, 0.96f)
-    )
+        ground = RGB(0.70f, 0.79f, 0.85f), shoulderA = RGB(0.64f, 0.73f, 0.81f), shoulderB = RGB(0.58f, 0.68f, 0.77f),
+        mountainA = RGB(0.48f, 0.62f, 0.74f), mountainB = RGB(0.78f, 0.87f, 0.94f),
+        foliageA = RGB(0.23f, 0.39f, 0.35f), foliageB = RGB(0.68f, 0.80f, 0.88f),
+        straightCurbA = RGB(0.01f, 0.52f, 0.78f), straightCurbB = RGB(0.95f, 0.96f, 0.98f),
+        cornerCurbA = RGB(0.01f, 0.52f, 0.78f), cornerCurbB = RGB(0.95f, 0.96f, 0.98f),
+        pylonLamp = RGB(0.88f, 0.95f, 1.00f), gantryAccent = RGB(0.73f, 0.90f, 0.99f),
+        waterColor = RGB(0.05f, 0.29f, 0.43f),
+        minimapAccentArgb = 0xFFBAE6FD.toInt()
+    );
+
+    companion object {
+        fun fromKey(raw: String?): TrackBiome {
+            val clean = raw?.trim()?.lowercase() ?: return HIGHLAND
+            return entries.firstOrNull { it.key == clean || it.name.lowercase() == clean } ?: HIGHLAND
+        }
+    }
 }
 
 enum class ShaderTier(val label: String, val index: Int) {
@@ -298,11 +305,12 @@ data class TelemetrySnapshot(
     val rawThrottle: Float = 0f,
     val rawBrake: Float = 0f,
     val sensorTiltDeg: Float = 0f,
-    val activeBiome: String = "Sunlit"
+    val activeBiome: String = "Highland"
 )
 
 enum class TrackId(
     val id: Int,
+    val slug: String,
     val displayName: String,
     val subtitle: String,
     val laps: Int,
@@ -314,119 +322,103 @@ enum class TrackId(
     val rewardFourth: Int,
     val defaultBiome: TrackBiome,
     val weather: TrackWeather = TrackWeather.CLEAR,
-    val surfaceSummary: String = "Asphalt",
-    val isEndurance: Boolean = false,
+    val surfaceSummary: String = "Tarmacadam",
+    val hasJump: Boolean = false,
+    val isBuiltIn: Boolean = false,
+    val dlcPackId: String? = null,
+    val isEndurance: Boolean = true,
     val isSandbox: Boolean = false
 ) {
-    SUNLINE_OVAL(
-        id = 0,
-        displayName = "Sunline Sweeper",
-        subtitle = "Intro grand circuit with sweeping curves and chicane",
-        laps = 3,
-        unlockCost = 0,
-        roadHalfWidth = 8.6f,
-        rewardFirst = 220,
-        rewardSecond = 140,
-        rewardThird = 85,
-        rewardFourth = 45,
-        defaultBiome = TrackBiome.SUNLIT,
-        weather = TrackWeather.CLEAR,
-        surfaceSummary = "Asphalt"
+    HIGHLAND(
+        id = 0, slug = "highland",
+        displayName = "Highland",
+        subtitle = "12 km alpine circuit with rain, gravel shortcuts, and summit climbs",
+        laps = 1, unlockCost = 0, roadHalfWidth = 6.0f,
+        rewardFirst = 320, rewardSecond = 210, rewardThird = 130, rewardFourth = 70,
+        defaultBiome = TrackBiome.HIGHLAND, weather = TrackWeather.LIGHT_RAIN,
+        surfaceSummary = "Tarmacadam + Gravel", isBuiltIn = true, dlcPackId = null
     ),
-    RIDGE_SWITCHBACK(
-        id = 1,
-        displayName = "Ridge Switchback",
-        subtitle = "Intro mountain climb with hairpin crest and downhill esses",
-        laps = 3,
-        unlockCost = 1800,
-        roadHalfWidth = 7.6f,
-        rewardFirst = 380,
-        rewardSecond = 240,
-        rewardThird = 145,
-        rewardFourth = 75,
-        defaultBiome = TrackBiome.ALPINE,
-        weather = TrackWeather.MIST,
-        surfaceSummary = "Asphalt"
+    MESA(
+        id = 1, slug = "mesa",
+        displayName = "Mesa",
+        subtitle = "12 km red sandstone canyon plateaus, dust gusts, and gravel cuts",
+        laps = 1, unlockCost = 1200, roadHalfWidth = 6.0f,
+        rewardFirst = 450, rewardSecond = 295, rewardThird = 180, rewardFourth = 95,
+        defaultBiome = TrackBiome.MESA, weather = TrackWeather.DUST_WIND,
+        surfaceSummary = "Tarmacadam + Gravel", dlcPackId = "map_mesa"
     ),
-    OUTBACK_CANYON(
-        id = 2,
-        displayName = "Outback Canyon Run",
-        subtitle = "Massive 12.5 km red-rock loop mixing dirt trails and tarmacadam",
-        laps = 1,
-        unlockCost = 3200,
-        roadHalfWidth = 9.4f,
-        rewardFirst = 650,
-        rewardSecond = 420,
-        rewardThird = 260,
-        rewardFourth = 140,
-        defaultBiome = TrackBiome.CANYON,
-        weather = TrackWeather.DUST_WIND,
-        surfaceSummary = "Dirt + Tarmacadam",
-        isEndurance = true
+    HARBOR(
+        id = 2, slug = "harbor",
+        displayName = "Harbor",
+        subtitle = "12 km flat container port loop with split-quay Sea Jump",
+        laps = 1, unlockCost = 2000, roadHalfWidth = 6.0f,
+        rewardFirst = 580, rewardSecond = 380, rewardThird = 230, rewardFourth = 125,
+        defaultBiome = TrackBiome.HARBOR, weather = TrackWeather.MIST,
+        surfaceSummary = "Concrete + Tarmacadam", hasJump = true, dlcPackId = "map_harbor"
     ),
-    HARBOR_COAST(
-        id = 3,
-        displayName = "Harbor Coast Highway",
-        subtitle = "Sweeping 14 km coastal endurance drive under passing rain",
-        laps = 1,
-        unlockCost = 5000,
-        roadHalfWidth = 9.6f,
-        rewardFirst = 850,
-        rewardSecond = 550,
-        rewardThird = 340,
-        rewardFourth = 180,
-        defaultBiome = TrackBiome.COASTAL,
-        weather = TrackWeather.LIGHT_RAIN,
-        surfaceSummary = "Tarmacadam + Asphalt",
-        isEndurance = true
+    BEACH(
+        id = 3, slug = "beach",
+        displayName = "Beach",
+        subtitle = "12 km coastal headlands, timber boardwalk, and turquoise Cove Jump",
+        laps = 1, unlockCost = 2800, roadHalfWidth = 6.0f,
+        rewardFirst = 720, rewardSecond = 470, rewardThird = 290, rewardFourth = 155,
+        defaultBiome = TrackBiome.BEACH, weather = TrackWeather.SEA_SPRAY,
+        surfaceSummary = "Coastal Asphalt + Boardwalk", hasJump = true, dlcPackId = "map_beach"
     ),
-    GLACIER_PASS(
-        id = 4,
-        displayName = "Glacier Pass Expedition",
-        subtitle = "High-altitude 16 km snow and tarmacadam pass in snowfall",
-        laps = 1,
-        unlockCost = 7500,
-        roadHalfWidth = 9.2f,
-        rewardFirst = 1100,
-        rewardSecond = 720,
-        rewardThird = 450,
-        rewardFourth = 240,
-        defaultBiome = TrackBiome.GLACIER,
-        weather = TrackWeather.SNOWFALL,
-        surfaceSummary = "Snow + Tarmacadam",
-        isEndurance = true
+    JUNGLE(
+        id = 4, slug = "jungle",
+        displayName = "Jungle",
+        subtitle = "12 km monsoon rainforest ridges, mud trails, and river Gorge Jump",
+        laps = 1, unlockCost = 3600, roadHalfWidth = 6.0f,
+        rewardFirst = 860, rewardSecond = 560, rewardThird = 345, rewardFourth = 185,
+        defaultBiome = TrackBiome.JUNGLE, weather = TrackWeather.MONSOON,
+        surfaceSummary = "Mossy Tarmac + Muddy Clay", hasJump = true, dlcPackId = "map_jungle"
     ),
-    GRAND_HORIZON(
-        id = 5,
-        displayName = "Grand Horizon Tour",
-        subtitle = "Flagship 20 km all-surface tour through asphalt, tarmacadam, dirt, and snow",
-        laps = 1,
-        unlockCost = 10000,
-        roadHalfWidth = 9.8f,
-        rewardFirst = 1500,
-        rewardSecond = 980,
-        rewardThird = 620,
-        rewardFourth = 320,
-        defaultBiome = TrackBiome.TWILIGHT,
-        weather = TrackWeather.MIST,
-        surfaceSummary = "All Surfaces",
-        isEndurance = true
+    DESERT(
+        id = 5, slug = "desert",
+        displayName = "Desert",
+        subtitle = "12 km golden dunes in sandstorm with oasis basin and Aqueduct Jump",
+        laps = 1, unlockCost = 4500, roadHalfWidth = 6.0f,
+        rewardFirst = 1020, rewardSecond = 665, rewardThird = 410, rewardFourth = 220,
+        defaultBiome = TrackBiome.DESERT, weather = TrackWeather.SANDSTORM,
+        surfaceSummary = "Desert Highway + Golden Sand", hasJump = true, dlcPackId = "map_desert"
+    ),
+    TUNDRA(
+        id = 6, slug = "tundra",
+        displayName = "Tundra",
+        subtitle = "12 km glacial pass in snowfall with glare-ice cuts and Crevasse Jump",
+        laps = 1, unlockCost = 5500, roadHalfWidth = 6.0f,
+        rewardFirst = 1200, rewardSecond = 780, rewardThird = 480, rewardFourth = 260,
+        defaultBiome = TrackBiome.TUNDRA, weather = TrackWeather.SNOWFALL,
+        surfaceSummary = "Frost Tarmac + Glare Ice", hasJump = true, dlcPackId = "map_tundra"
+    ),
+    SURABAYA(
+        id = 7, slug = "surabaya",
+        displayName = "Surabaya",
+        subtitle = "12 km golden-hour port city with heritage brick and Suramadu Jump",
+        laps = 1, unlockCost = 6800, roadHalfWidth = 6.0f,
+        rewardFirst = 1420, rewardSecond = 925, rewardThird = 570, rewardFourth = 305,
+        defaultBiome = TrackBiome.SURABAYA, weather = TrackWeather.HARBOR_HAZE,
+        surfaceSummary = "Port Asphalt + Brick", hasJump = true, dlcPackId = "map_surabaya"
+    ),
+    JAKARTA(
+        id = 8, slug = "jakarta",
+        displayName = "Jakarta",
+        subtitle = "12 km rainy dusk metropolis with busway corridor and Flyover Jump",
+        laps = 1, unlockCost = 8500, roadHalfWidth = 6.0f,
+        rewardFirst = 1680, rewardSecond = 1095, rewardThird = 675, rewardFourth = 360,
+        defaultBiome = TrackBiome.JAKARTA, weather = TrackWeather.NIGHT_RAIN,
+        surfaceSummary = "City Asphalt + Busway", hasJump = true, dlcPackId = "map_jakarta"
     ),
     SANDBOX_OVAL(
-        id = 99,
+        id = 99, slug = "sandbox_oval",
         displayName = "Superspeedway Testbed",
         subtitle = "Wide sandbox oval with no lap limit for physics testing",
-        laps = 0,
-        unlockCost = 0,
-        roadHalfWidth = 14.0f,
-        rewardFirst = 0,
-        rewardSecond = 0,
-        rewardThird = 0,
-        rewardFourth = 0,
-        defaultBiome = TrackBiome.SUNLIT,
-        weather = TrackWeather.CLEAR,
-        surfaceSummary = "Asphalt",
-        isSandbox = true
+        laps = 0, unlockCost = 0, roadHalfWidth = 14.0f,
+        rewardFirst = 0, rewardSecond = 0, rewardThird = 0, rewardFourth = 0,
+        defaultBiome = TrackBiome.HIGHLAND, weather = TrackWeather.CLEAR,
+        surfaceSummary = "Asphalt", isBuiltIn = true, dlcPackId = null,
+        isEndurance = false, isSandbox = true
     );
 
     fun rewardForPlace(place: Int): Int = if (isSandbox) 0 else when (place) {
@@ -436,11 +428,22 @@ enum class TrackId(
         else -> rewardFourth
     }
 
+    fun isDataInstalled(installedMapSlugs: Set<String>): Boolean =
+        isBuiltIn || installedMapSlugs.contains(slug)
+
     companion object {
         val careerTracks: List<TrackId>
             get() = entries.filter { !it.isSandbox }
 
-        fun fromId(id: Int): TrackId = careerTracks.firstOrNull { it.id == id } ?: SUNLINE_OVAL
+        val dlcTracks: List<TrackId>
+            get() = entries.filter { !it.isBuiltIn && !it.isSandbox }
+
+        fun fromId(id: Int): TrackId = careerTracks.firstOrNull { it.id == id } ?: HIGHLAND
+
+        fun fromSlug(slug: String?): TrackId? {
+            val clean = slug?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.slug == clean }
+        }
     }
 }
 
@@ -521,7 +524,7 @@ object CarPalettes {
 data class PlayerProfile(
     val driverName: String = "Driver 01",
     val credits: Int = 350,
-    val unlockedTrackIds: Set<Int> = setOf(TrackId.SUNLINE_OVAL.id),
+    val unlockedTrackIds: Set<Int> = setOf(TrackId.HIGHLAND.id),
     val bestLapMsByTrack: Map<Int, Long> = emptyMap(),
     val bestPlaceByTrack: Map<Int, Int> = emptyMap(),
     val bodyColorArgb: Int = CarPalettes.bodyColors.first().argb,
@@ -613,9 +616,9 @@ data class CarRenderState(
 
 data class RenderSnapshot(
     val mode: RenderMode = RenderMode.MENU_ORBIT,
-    val trackId: TrackId = TrackId.SUNLINE_OVAL,
-    val biome: TrackBiome = TrackBiome.SUNLIT,
-    val weather: TrackWeather = TrackWeather.CLEAR,
+    val trackId: TrackId = TrackId.HIGHLAND,
+    val biome: TrackBiome = TrackBiome.HIGHLAND,
+    val weather: TrackWeather = TrackWeather.LIGHT_RAIN,
     val graphics: GraphicsSettings = GraphicsSettings(),
     val cars: List<CarRenderState> = emptyList(),
     val focusCarId: Int = 0,
@@ -627,7 +630,8 @@ data class RenderSnapshot(
     val menuTimeSec: Float = 0f,
     val interpAlpha: Float = 1f,
     val snapshotTimeNanos: Long = 0L,
-    val assets: LoadedAssetSnapshot = LoadedAssetSnapshot.EMPTY
+    val assets: LoadedAssetSnapshot = LoadedAssetSnapshot.EMPTY,
+    val slopePct: Float? = null
 )
 
 data class RaceResultEntry(
@@ -652,14 +656,14 @@ enum class RacePhase {
 
 data class RaceHudSnapshot(
     val phase: RacePhase = RacePhase.IDLE,
-    val trackId: TrackId = TrackId.SUNLINE_OVAL,
+    val trackId: TrackId = TrackId.HIGHLAND,
     val isSandbox: Boolean = false,
     val isLanRace: Boolean = false,
     val countdownValue: Int = 3,
     val speedKmh: Int = 0,
     val maxSpeedKmh: Int = 185,
     val lap: Int = 1,
-    val totalLaps: Int = 3,
+    val totalLaps: Int = 1,
     val position: Int = 1,
     val totalCars: Int = 4,
     val currentLapMs: Long = 0L,
@@ -667,6 +671,10 @@ data class RaceHudSnapshot(
     val totalRaceMs: Long = 0L,
     val wrongWay: Boolean = false,
     val drifting: Boolean = false,
+    val airborne: Boolean = false,
+    val activeSurfaceLabel: String = "",
+    val jumpBadge: String? = null,
+    val shortcutActive: Boolean = false,
     val inputMode: InputMode = InputMode.TOUCH,
     val controlScheme: ControlScheme = ControlScheme.TOUCH,
     val touchLayout: TouchLayout = TouchLayout.LEGACY,
@@ -727,7 +735,7 @@ data class LanUiState(
     val state: LanConnectionState = LanConnectionState.IDLE,
     val localIp: String = "0.0.0.0",
     val port: Int = 47777,
-    val selectedTrack: TrackId = TrackId.SUNLINE_OVAL,
+    val selectedTrack: TrackId = TrackId.HIGHLAND,
     val aiFillEnabled: Boolean = true,
     val myPlayerId: Int = 0,
     val discoveredHosts: List<DiscoveredHost> = emptyList(),

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "baguette_street",
+      "style": "coupe",
+      "lengthM": 4.32,
+      "widthM": 1.90,
+      "chassisHeightM": 0.39,
+      "groundClearanceM": 0.20,
+      "cabinHeightM": 0.36,
+      "cabinLengthRatio": 0.38,
+      "cabinOffsetZRatio": -0.06,
+      "hoodLengthRatio": 0.36,
+      "wheelRadiusM": 0.33,
+      "wheelWidthM": 0.23,
+      "wheelbaseRatio": 0.61,
+      "hasRearWing": true,
+      "hasRoofRack": false,
+      "hasBullBar": false,
+      "hasLightBar": false
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "cars": [
+    {
+      "carId": "lamb",
+      "style": "supercar",
+      "lengthM": 4.42,
+      "widthM": 2.02,
+      "chassisHeightM": 0.35,
+      "groundClearanceM": 0.17,
+      "cabinHeightM": 0.32,
+      "cabinLengthRatio": 0.36,
+      "cabinOffsetZRatio": 0.02,
+      "hoodLengthRatio": 0.32,
+      "wheelRadiusM": 0.34,
+      "wheelWidthM": 0.26,
+      "wheelbaseRatio": 0.61,
+      "hasRearWing": true,
+      "hasRoofRack": false,
+      "hasBullBar": false,
+      "hasLightBar": false
+    }
+  ]
+}

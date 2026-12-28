@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 2,
+  "maps": [
+    {
+      "id": "tundra",
+      "numericId": 6,
+      "displayName": "Tundra",
+      "targetLengthM": 12000,
+      "roadHalfWidth": 6.0,
+      "hasHills": true,
+      "skipEmbankments": false,
+      "seed": 909,
+      "defaultSlopePct": 24,
+      "biome": "tundra",
+      "weather": "snow",
+      "elevation": {
+        "kind": "tundra",
+        "baseOffset": 0,
+        "minElev": 0
+      },
+      "rawPts": [
+        [-0.22, -0.92], [0.20, -0.92], [0.50, -0.68], [0.50, -0.22],
+        [0.50, 0.28], [0.42, 0.74], [0.12, 0.92], [-0.18, 0.78],
+        [-0.08, 0.44], [-0.36, 0.58], [-0.52, 0.24], [-0.34, -0.08],
+        [-0.50, -0.40], [-0.44, -0.74]
+      ],
+      "surfaceZones": [
+        { "t0": 0.00, "t1": 0.36, "surface": "frost_tarmac" },
+        { "t0": 0.36, "t1": 0.48, "surface": "snow_ice" },
+        { "t0": 0.48, "t1": 1.00, "surface": "frost_tarmac" }
+      ],
+      "shortcuts": [
+        { "tA": 0.02, "tB": 0.12, "surface": "snow_ice", "label": "ICE LAKE CUT" },
+        { "tA": 0.34, "tB": 0.46, "surface": "snow_ice", "label": "GLACIER CUT" },
+        { "tA": 0.64, "tB": 0.76, "surface": "snow_ice", "label": "FROST SHORTCUT" }
+      ],
+      "jump": {
+        "launchStartT": 0.180,
+        "gapStartT": 0.197,
+        "gapEndT": 0.213,
+        "landEndT": 0.230,
+        "launchPeakY": 12.0,
+        "landCatchY": 10.5,
+        "airApexAddY": 8.5,
+        "waterY": -4.5,
+        "channelHalfWidth": 70,
+        "channelPerpHalf": 420,
+        "badge": "CREVASSE JUMP!",
+        "pierColor": "#7dd3fc",
+        "pierDepth": 18,
+        "style": "crevasse_ice"
+      },
+      "props": [
+        { "type": "snow_forest", "count": 130, "minOffset": 28, "maxOffset": 130 },
+        { "type": "ice_spires", "count": 64, "minOffset": 30, "maxOffset": 140 },
+        { "type": "marker_posts", "count": 64, "minOffset": 10, "maxOffset": 16 },
+        { "type": "alpine_cabins", "count": 18, "minOffset": 34, "maxOffset": 105 }
+      ]
+    }
+  ]
+}

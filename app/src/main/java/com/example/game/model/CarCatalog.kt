@@ -101,6 +101,10 @@ data class CarSpec(
     val cornerSpeedBleed: Float = 0.0f
 ) {
     val baseClass: CarClass get() = CarClass.forTp(baseTp)
+    val isBuiltIn: Boolean get() = id == CarCatalog.STARTER_CAR_ID
+    val dlcPackId: String? get() = if (isBuiltIn) null else "car_$id"
+    fun isDataInstalled(installedCarIds: Set<String>): Boolean =
+        isBuiltIn || installedCarIds.contains(id)
 }
 
 object CarCatalog {
@@ -208,7 +212,7 @@ object CarCatalog {
             gripBias = 1.18f,
             brakeBias = 1.16f
         ),
-        // Packaged in cars.zip, unavailable in Garage for now
+        // Reserved procedural blueprints, unavailable in Garage for now
         CarSpec(
             id = "rally",
             displayName = "Rally",
@@ -319,13 +323,15 @@ object CarCatalog {
         installedPackCarIds: Set<String> = emptySet()
     ): List<Pair<CarSpec, Int>> {
         val playerClass = classForTp(playerTp)
-        val eligiblePool = garageCars.filter { car ->
-            !car.isDevUnlockOnly &&
-                (car.isProceduralStarter || installedPackCarIds.contains(car.id)) &&
-                playerTp in (car.baseTp - 120)..(car.maxTp + 80)
+        val availableCars = garageCars.filter { car ->
+            !car.isDevUnlockOnly && car.isDataInstalled(installedPackCarIds)
+        }.ifEmpty { listOf(getById(STARTER_CAR_ID)) }
+
+        val eligiblePool = availableCars.filter { car ->
+            playerTp in (car.baseTp - 120)..(car.maxTp + 80)
         }.ifEmpty {
-            garageCars.filter { !it.isDevUnlockOnly && it.baseClass == playerClass }
-                .ifEmpty { listOf(getById(STARTER_CAR_ID)) }
+            availableCars.filter { it.baseClass == playerClass }
+                .ifEmpty { availableCars }
         }
 
         val offsets = listOf(-40, -10, 25)

@@ -1,0 +1,8 @@
+{
+  "packId": "car_polvec",
+  "name": "PolVec",
+  "version": "2.0.0",
+  "category": "cars",
+  "minAppVersion": "0.2.3.0",
+  "description": "Procedural interceptor blueprint data for PolVec."
+}
