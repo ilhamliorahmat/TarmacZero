@@ -194,6 +194,7 @@ private fun TarmacZeroApp(
     val garagePreviewCarId by gameEngine.garagePreviewCarId.collectAsStateWithLifecycle()
     val loadedPackCarIds by gameEngine.loadedPackCarIds.collectAsStateWithLifecycle()
     val loadedPackMapIds by gameEngine.loadedPackMapIds.collectAsStateWithLifecycle()
+    val installedMatrixItems by gameEngine.installedMatrixItems.collectAsStateWithLifecycle()
     val mapRecipesById by gameEngine.mapRecipesById.collectAsStateWithLifecycle()
     val pendingAssetsFilter by gameEngine.pendingAssetsFilter.collectAsStateWithLifecycle()
     val inputMode by gameEngine.inputManager.inputMode.collectAsStateWithLifecycle()
@@ -206,6 +207,13 @@ private fun TarmacZeroApp(
     ) { uri ->
         if (uri != null) {
             gameEngine.importAssetPackZip(uri)
+        }
+    }
+    val mrfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            gameEngine.importMatrixAsset(uri)
         }
     }
 
@@ -391,7 +399,13 @@ private fun TarmacZeroApp(
                         zipPickerLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                     },
                     onTogglePackEnabled = { id, enabled -> gameEngine.setPackEnabled(id, enabled) },
-                    onDeletePack = { id -> gameEngine.deleteAssetPack(id) }
+                    onDeletePack = { id -> gameEngine.deleteAssetPack(id) },
+                    installedMatrixItems = installedMatrixItems,
+                    onImportMatrixAsset = {
+                        mrfPickerLauncher.launch(arrayOf("*/*"))
+                    },
+                    onDeleteMatrixAsset = { filename -> gameEngine.deleteMatrixAsset(filename) },
+                    onSetEngineMode = { mode -> gameEngine.setEngineMode(mode) }
                 )
             }
             ScreenRoute.ABOUT -> {

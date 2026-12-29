@@ -16,6 +16,7 @@ import com.example.game.model.TrackBiome
 import com.example.game.model.TrackId
 import com.example.game.model.colorArgbToFloats
 import com.example.game.model.shortestAngleDiffRad
+import com.example.game.engine.EngineMode
 import com.example.game.track.TrackGenerator
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -82,6 +83,7 @@ class GlRaceRenderer(
     private val offscreenTarget = OffscreenRenderTarget()
     private val weatherRenderer = WeatherEffectRenderer()
     private val contactShadowRenderer = ContactShadowRenderer()
+    private val matrixEngineRenderer = MatrixEngineRenderer()
     private var importedAssets: ImportedAssetGpuSet? = null
     private var proceduralTextures: ProceduralBiomeTextureSet? = null
     private val nearestLampBuf = FloatArray(ShaderProgram.MAX_DYNAMIC_LAMPS * 3)
@@ -151,6 +153,7 @@ class GlRaceRenderer(
             TrackGenerator.getTrack(initialTrack),
             initialBiome
         )
+        matrixEngineRenderer.init()
         camInitialized = false
     }
 
@@ -172,6 +175,35 @@ class GlRaceRenderer(
         lastFrameTimeNanos = nowNanos
 
         val snap = onAdvanceFrame(frameDt)
+        if (snap.engineMode == EngineMode.MATRIX_ENGINE && snap.matrixWorld != null && snap.matrixVehicle != null) {
+            matrixEngineRenderer.drawFrame(snap, surfaceWidth, surfaceHeight)
+            fpsAccumSec += frameDt
+            fpsFrameCount++
+            if (fpsAccumSec >= 0.45f) {
+                lastReportedFps = (fpsFrameCount / fpsAccumSec).toInt().coerceAtLeast(1)
+                lastReportedFrameMs = (fpsAccumSec / fpsFrameCount) * 1000f
+                fpsAccumSec = 0f
+                fpsFrameCount = 0
+                onTelemetrySample(
+                    RendererTelemetrySample(
+                        fps = lastReportedFps,
+                        frameTimeMs = lastReportedFrameMs,
+                        glRenderer = glRendererName,
+                        maxMsaaSamples = offscreenTarget.maxSupportedSamples,
+                        activeMsaaSamples = 0,
+                        msaaFallbackActive = false,
+                        renderWidthPx = surfaceWidth,
+                        renderHeightPx = surfaceHeight,
+                        farClipM = 800f,
+                        fogStartM = 0f,
+                        fogEndM = 800f,
+                        horizonRingDrawn = false,
+                        shaderTier = snap.graphics.shaderTier
+                    )
+                )
+            }
+            return
+        }
         val s = shader ?: return
         if (!s.isValid) return
         val gfx = snap.graphics

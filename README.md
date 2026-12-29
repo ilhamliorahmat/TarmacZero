@@ -69,16 +69,25 @@ During active early development, builds use the **`0.2.x.x (Beta)`** track. Rele
 - **LAN Networking:** `PacketCodec`, `NsdDiscoveryManager`, `LanSessionManager` (host-relayed star UDP on `Dispatchers.IO`)
 - **Persistence:** Jetpack Preferences DataStore (`PlayerProgressRepository`)
 
+## Matrix Raceforge Studio & Proprietary Format
+
+This repository uses a multi-module Android architecture:
+
+- **`:engine-core`**: Shared pure-Kotlin core implementing the proprietary **`.mrf`** (single asset) and **`.mrf.pak`** (multi-asset archive) binary codecs, CRC32 and SHA-256 verification, deterministic CPU-only third-party 3D importers (`.glb`, `.gltf`, `.obj`/`.mtl`, `.stl`), mesh analyzer/validator, vertex-cluster LOD builder, watertight world sculptor, and recipe converter.
+- **`:builder` (Matrix Raceforge)**: Standalone companion Android studio app using the same dark charcoal and flame orange theme for building watertight 3D worlds, grounded vehicle rigs, props, CPU-synthesized/imported textures, scanning third-party 3D assets on CPU, and exporting validated `.mrf` and `.mrf.pak` packages.
+- **`:app` (TarmacZero)**: Main racing game runtime consuming `.mrf` and `.mrf.pak` assets natively through `:engine-core`.
+
 ## Build & Test
 
-Run local unit tests:
+Run core and game unit tests:
 
 ```bash
-./gradlew :app:testDebugUnitTest --tests "com.example.TarmacZeroCoreTest"
+./gradlew :engine-core:testDebugUnitTest :app:testDebugUnitTest --tests "com.example.TarmacZeroCoreTest" --tests "com.example.EngineModeGateTest"
 ```
 
-Build debug APK:
+Build debug APKs:
 
 ```bash
-./gradlew :app:assembleDebug
+./gradlew :app:assembleDebug :builder:assembleDebug
 ```
+

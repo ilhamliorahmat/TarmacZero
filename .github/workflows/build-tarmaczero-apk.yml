@@ -217,7 +217,7 @@ jobs:
           FALLBACK_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/download/assets-latest/manifest.json
         run: |
           chmod +x gradlew || true
-          ./gradlew :app:testDebugUnitTest --tests "com.example.TarmacZeroCoreTest" :app:assembleRelease -PdefaultFallbackManifestUrl="$FALLBACK_MANIFEST_URL" --stacktrace
+          ./gradlew :engine-core:testDebugUnitTest :app:testDebugUnitTest --tests "com.example.TarmacZeroCoreTest" --tests "com.example.EngineModeGateTest" :app:assembleRelease :builder:assembleRelease -PdefaultFallbackManifestUrl="$FALLBACK_MANIFEST_URL" --stacktrace
 
       - name: Verify signed tarmaczero.apk & record size summary
         run: |
@@ -240,6 +240,10 @@ jobs:
           fi
           mkdir -p dist-apk
           cp "$APK_SRC" dist-apk/tarmaczero.apk
+          BUILDER_APK=$(find builder/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -n "$BUILDER_APK" ] && [ -f "$BUILDER_APK" ]; then
+            cp "$BUILDER_APK" dist-apk/matrix-raceforge.apk
+          fi
           ls -lh dist-apk/
 
       - name: Publish tarmaczero.apk to GitHub Releases
@@ -253,14 +257,17 @@ jobs:
           NOTES="Automatic TarmacZero Release APK (v${APK_VER}) from commit ${GITHUB_SHA}."
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist-apk/tarmaczero.apk --clobber
+            if [ -f dist-apk/matrix-raceforge.apk ]; then
+              gh release upload "$RELEASE_TAG" dist-apk/matrix-raceforge.apk --clobber
+            fi
             gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" --title "TarmacZero Android APK (Latest)" --notes "$NOTES"
           else
-            gh release create "$RELEASE_TAG" dist-apk/tarmaczero.apk --target "$GITHUB_SHA" --title "TarmacZero Android APK (Latest)" --notes "$NOTES"
+            gh release create "$RELEASE_TAG" dist-apk/tarmaczero.apk dist-apk/matrix-raceforge.apk --target "$GITHUB_SHA" --title "TarmacZero Android APK (Latest)" --notes "$NOTES"
           fi
 
-      - name: Upload tarmaczero.apk artifact
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tarmaczero-apk
-          path: dist-apk/tarmaczero.apk
+          name: tarmaczero-and-raceforge-apks
+          path: dist-apk/*.apk
           if-no-files-found: error

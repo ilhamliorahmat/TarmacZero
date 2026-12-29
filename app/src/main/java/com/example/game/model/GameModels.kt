@@ -3,6 +3,8 @@ package com.example.game.model
 import com.example.game.assets.AssetSettings
 import com.example.game.assets.AudioSettings
 import com.example.game.assets.LoadedAssetSnapshot
+import com.example.game.engine.EngineMode
+import com.matrix.raceforge.core.model.MrfAsset
 import kotlin.math.abs
 
 enum class ScreenRoute {
@@ -559,8 +561,11 @@ data class PlayerProfile(
     val assetSettings: AssetSettings = AssetSettings(),
     val audioSettings: AudioSettings = AudioSettings(),
     val devModeUnlocked: Boolean = false,
-    val showTelemetryOverlay: Boolean = false
+    val showTelemetryOverlay: Boolean = false,
+    val engineMode: EngineMode = EngineMode.MATRIX_ENGINE
 ) {
+    val effectiveEngineMode: EngineMode
+        get() = EngineMode.resolveEffective(engineMode, devModeUnlocked)
     val activeCarSpec: CarSpec
         get() {
             val candidate = CarCatalog.getById(selectedCarId)
@@ -649,7 +654,11 @@ data class RenderSnapshot(
     val interpAlpha: Float = 1f,
     val snapshotTimeNanos: Long = 0L,
     val assets: LoadedAssetSnapshot = LoadedAssetSnapshot.EMPTY,
-    val slopePct: Float? = null
+    val slopePct: Float? = null,
+    val engineMode: EngineMode = EngineMode.MATRIX_ENGINE,
+    val matrixWorld: MrfAsset? = null,
+    val matrixVehicle: MrfAsset? = null,
+    val matrixRevision: Int = 0
 )
 
 data class RaceResultEntry(

@@ -10,9 +10,12 @@ import com.example.game.assets.AssetSyncState
 import com.example.game.assets.AudioCue
 import com.example.game.assets.AudioSettings
 import com.example.game.assets.InstalledAssetPack
+import com.example.game.assets.InstalledMatrixItem
 import com.example.game.assets.LoadedAssetSnapshot
+import com.example.game.assets.MatrixAssetStore
 import com.example.game.assets.RemotePackCatalogEntry
 import com.example.game.assets.SoundManager
+import com.matrix.raceforge.core.model.MrfAsset
 import com.example.game.data.PlayerProgressRepository
 import com.example.game.input.InputManager
 import com.example.game.input.SensorSteeringController
@@ -68,6 +71,7 @@ class GameEngine(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val repository = PlayerProgressRepository(context.applicationContext)
     val assetPackManager = AssetPackManager(context.applicationContext)
+    val matrixAssetStore = MatrixAssetStore(context.applicationContext)
     val soundManager = SoundManager()
 
     val inputManager = InputManager(onPauseToggle = { togglePause() })
@@ -102,6 +106,13 @@ class GameEngine(context: Context) {
 
     private val _hasAssetUpdates = MutableStateFlow(false)
     val hasAssetUpdates: StateFlow<Boolean> = _hasAssetUpdates.asStateFlow()
+
+    private val _installedMatrixItems = MutableStateFlow<List<InstalledMatrixItem>>(emptyList())
+    val installedMatrixItems: StateFlow<List<InstalledMatrixItem>> = _installedMatrixItems.asStateFlow()
+
+    @Volatile private var activeMatrixWorld: MrfAsset = matrixAssetStore.starterWorld
+    @Volatile private var activeMatrixVehicle: MrfAsset = matrixAssetStore.starterVehicle
+    @Volatile private var matrixRevision: Int = 1
 
     @Volatile private var loadedAssetSnapshot: LoadedAssetSnapshot = LoadedAssetSnapshot.EMPTY
     @Volatile private var cachedSkinHulls: Map<String, CarSkinHull> = emptyMap()
@@ -176,6 +187,7 @@ class GameEngine(context: Context) {
     init {
         inputManager.setGyroscopeAvailable(hasGyroscope)
         inputManager.hasConnectedGamepad()
+        refreshMatrixAssetsAsync()
         scope.launch {
             repository.profileFlow.collect { p ->
                 _profile.value = p
@@ -1048,6 +1060,7 @@ class GameEngine(context: Context) {
             it.copy(
                 devModeUnlocked = false,
                 showTelemetryOverlay = false,
+                engineMode = EngineMode.MATRIX_ENGINE,
                 selectedCarId = if (fallingBack) CarCatalog.STARTER_CAR_ID else it.selectedCarId
             )
         }
@@ -1056,10 +1069,58 @@ class GameEngine(context: Context) {
         }
         scope.launch {
             repository.setDevModeUnlocked(false)
+            repository.setEngineMode(EngineMode.MATRIX_ENGINE)
             if (fallingBack) {
                 repository.selectCar(CarCatalog.STARTER_CAR_ID)
             }
         }
+        publishRenderSnapshot()
+    }
+
+    fun setEngineMode(mode: EngineMode) {
+        if (!_profile.value.devModeUnlocked && mode == EngineMode.LEGACY_ENGINE) return
+        val effective = EngineMode.resolveEffective(mode, _profile.value.devModeUnlocked)
+        _profile.update { it.copy(engineMode = effective) }
+        scope.launch {
+            repository.setEngineMode(effective)
+        }
+        publishRenderSnapshot()
+    }
+
+    fun importMatrixAsset(uri: Uri) {
+        scope.launch(Dispatchers.Default) {
+            _assetSyncState.value = AssetSyncState.Busy("Validating .mrf / .mrf.pak on CPU...")
+            runCatching {
+                matrixAssetStore.importFromUri(uri)
+            }.onSuccess { added ->
+                refreshMatrixAssetsLocked()
+                _assetSyncState.value = AssetSyncState.Success("Imported ${added.size} Matrix Raceforge asset(s).")
+            }.onFailure { err ->
+                _assetSyncState.value = AssetSyncState.Error(err.message ?: "Failed to import .mrf asset.")
+            }
+        }
+    }
+
+    fun deleteMatrixAsset(filename: String) {
+        scope.launch(Dispatchers.IO) {
+            matrixAssetStore.deleteInstalled(filename)
+            refreshMatrixAssetsLocked()
+        }
+    }
+
+    private fun refreshMatrixAssetsAsync() {
+        scope.launch(Dispatchers.IO) {
+            refreshMatrixAssetsLocked()
+        }
+    }
+
+    private fun refreshMatrixAssetsLocked() {
+        val list = matrixAssetStore.listInstalled()
+        activeMatrixWorld = matrixAssetStore.loadActiveWorld()
+        activeMatrixVehicle = matrixAssetStore.loadActiveVehicle()
+        matrixRevision++
+        _installedMatrixItems.value = list
+        publishRenderSnapshot()
     }
 
     fun setShowTelemetryOverlay(show: Boolean) {
@@ -1325,7 +1386,11 @@ class GameEngine(context: Context) {
             garageAccentColorArgb = p.accentColorArgb,
             menuTimeSec = menuTimeSec,
             assets = loadedAssetSnapshot,
-            slopePct = activeSlopePct
+            slopePct = activeSlopePct,
+            engineMode = p.effectiveEngineMode,
+            matrixWorld = activeMatrixWorld,
+            matrixVehicle = activeMatrixVehicle,
+            matrixRevision = matrixRevision
         )
     }
 

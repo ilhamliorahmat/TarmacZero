@@ -57,6 +57,8 @@ import com.example.game.model.GraphicsSettings
 import com.example.game.model.InputMode
 import com.example.game.model.PlayerProfile
 import com.example.game.model.TelemetrySnapshot
+import com.example.game.assets.InstalledMatrixItem
+import com.example.game.engine.EngineMode
 import com.example.game.model.TrackBiome
 import com.example.game.model.TrackId
 import com.example.ui.components.ScreenTopHeader
@@ -114,7 +116,11 @@ fun SettingsScreen(
     onCancelAssetSync: () -> Unit = {},
     onImportAssetZip: () -> Unit = {},
     onTogglePackEnabled: (String, Boolean) -> Unit = { _, _ -> },
-    onDeletePack: (String) -> Unit = {}
+    onDeletePack: (String) -> Unit = {},
+    installedMatrixItems: List<InstalledMatrixItem> = emptyList(),
+    onImportMatrixAsset: () -> Unit = {},
+    onDeleteMatrixAsset: (String) -> Unit = {},
+    onSetEngineMode: (EngineMode) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -243,14 +249,19 @@ fun SettingsScreen(
                         onCancelSync = onCancelAssetSync,
                         onImportLocalZip = onImportAssetZip,
                         onTogglePackEnabled = onTogglePackEnabled,
-                        onDeletePack = onDeletePack
+                        onDeletePack = onDeletePack,
+                        installedMatrixItems = installedMatrixItems,
+                        onImportMatrixAsset = onImportMatrixAsset,
+                        onDeleteMatrixAsset = onDeleteMatrixAsset
                     )
                     SettingsTab.DEV -> SettingsDevTab(
                         telemetry = telemetry,
                         currentCredits = profile.credits,
                         showTelemetryOverlay = profile.showTelemetryOverlay,
+                        engineMode = profile.effectiveEngineMode,
                         loadedPackMapIds = loadedPackMapIds,
                         onSetShowTelemetryOverlay = onSetShowTelemetryOverlay,
+                        onSetEngineMode = onSetEngineMode,
                         onSetDevCredits = onSetDevCredits,
                         onStartDevTestTrack = onStartDevTestTrack,
                         onOpenMapsDlc = {

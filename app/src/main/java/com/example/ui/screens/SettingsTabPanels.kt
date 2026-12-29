@@ -430,8 +430,10 @@ internal fun SettingsDevTab(
     telemetry: TelemetrySnapshot,
     currentCredits: Int,
     showTelemetryOverlay: Boolean,
+    engineMode: com.example.game.engine.EngineMode = com.example.game.engine.EngineMode.MATRIX_ENGINE,
     loadedPackMapIds: Set<String> = emptySet(),
     onSetShowTelemetryOverlay: (Boolean) -> Unit,
+    onSetEngineMode: (com.example.game.engine.EngineMode) -> Unit = {},
     onSetDevCredits: (Int) -> Unit,
     onStartDevTestTrack: (com.example.game.model.TrackId, TrackBiome, Float) -> Unit,
     onOpenMapsDlc: () -> Unit = {},
@@ -491,6 +493,30 @@ internal fun SettingsDevTab(
                     testTag = "dev_telemetry_overlay_switch",
                     onCheckedChange = onSetShowTelemetryOverlay
                 )
+
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(TarmacBorder))
+
+                Text("ACTIVE ENGINE (DEV ONLY)", style = MaterialTheme.typography.labelSmall, color = AmberGold)
+                Text(
+                    text = "Matrix Engine (.mrf) is default for all players. Legacy Engine runs the prior procedural builder strictly inside Dev Mode.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.game.engine.EngineMode.entries.forEach { mode ->
+                        SettingOptionChip(
+                            label = if (mode == com.example.game.engine.EngineMode.MATRIX_ENGINE) "Matrix (.mrf)" else "Legacy Engine",
+                            selected = engineMode == mode,
+                            enabled = true,
+                            onClick = { onSetEngineMode(mode) },
+                            testTag = "dev_engine_${mode.key}",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
 
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(TarmacBorder))
 

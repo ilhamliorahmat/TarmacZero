@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.assets.AssetSettings
 import com.example.game.assets.AudioSettings
+import com.example.game.engine.EngineMode
 import com.example.game.model.CarCatalog
 import com.example.game.model.CarPalettes
 import com.example.game.model.CarUpgradeLevels
@@ -64,6 +65,7 @@ class PlayerProgressRepository(private val context: Context) {
         // Dev flags
         val devModeUnlocked = booleanPreferencesKey("dev_mode_unlocked")
         val showTelemetryOverlay = booleanPreferencesKey("dev_show_telemetry")
+        val engineMode = stringPreferencesKey("engine_mode")
 
         // Modular asset packs & audio
         val assetPrimaryUrl = stringPreferencesKey("asset_primary_manifest_url")
@@ -177,7 +179,8 @@ class PlayerProgressRepository(private val context: Context) {
                 sfxVolume = (prefs[Keys.audioSfxVolume] ?: 0.90f).coerceIn(0f, 1f)
             ),
             devModeUnlocked = prefs[Keys.devModeUnlocked] ?: false,
-            showTelemetryOverlay = prefs[Keys.showTelemetryOverlay] ?: false
+            showTelemetryOverlay = prefs[Keys.showTelemetryOverlay] ?: false,
+            engineMode = EngineMode.fromKey(prefs[Keys.engineMode])
         )
     }
 
@@ -378,6 +381,12 @@ class PlayerProgressRepository(private val context: Context) {
     suspend fun setShowTelemetryOverlay(show: Boolean) {
         context.tarmacDataStore.edit { prefs ->
             prefs[Keys.showTelemetryOverlay] = show
+        }
+    }
+
+    suspend fun setEngineMode(mode: EngineMode) {
+        context.tarmacDataStore.edit { prefs ->
+            prefs[Keys.engineMode] = mode.key
         }
     }
 

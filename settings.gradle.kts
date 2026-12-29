@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "TarmacZero"
 
-include(":app")
+include(":app", ":engine-core", ":builder")

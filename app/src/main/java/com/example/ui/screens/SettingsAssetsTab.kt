@@ -54,6 +54,7 @@ import com.example.game.assets.AssetPackCategory
 import com.example.game.assets.AssetSettings
 import com.example.game.assets.AssetSyncState
 import com.example.game.assets.InstalledAssetPack
+import com.example.game.assets.InstalledMatrixItem
 import com.example.game.assets.RemotePackCatalogEntry
 import com.example.ui.components.TarmacPanel
 import com.example.ui.components.TarmacPrimaryButton
@@ -83,7 +84,10 @@ internal fun SettingsAssetsTab(
     onCancelSync: () -> Unit,
     onImportLocalZip: () -> Unit,
     onTogglePackEnabled: (String, Boolean) -> Unit,
-    onDeletePack: (String) -> Unit
+    onDeletePack: (String) -> Unit,
+    installedMatrixItems: List<InstalledMatrixItem> = emptyList(),
+    onImportMatrixAsset: () -> Unit = {},
+    onDeleteMatrixAsset: (String) -> Unit = {}
 ) {
     var selectedFilter by remember(initialFilter) { mutableStateOf(initialFilter) }
     var primaryUrl by remember(assetSettings.primaryManifestUrl) {
@@ -279,8 +283,17 @@ internal fun SettingsAssetsTab(
                     }
                 }
 
+                TarmacPrimaryButton(
+                    text = "Import .mrf / .mrf.pak (Matrix)",
+                    onClick = onImportMatrixAsset,
+                    enabled = !isBusy,
+                    icon = Icons.Default.Add,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "assets_import_mrf_button"
+                )
+
                 TarmacSecondaryButton(
-                    text = "Import Local .zip Pack",
+                    text = "Import Local .zip Pack (Legacy)",
                     onClick = onImportLocalZip,
                     enabled = !isBusy,
                     icon = Icons.Default.Add,
@@ -428,6 +441,48 @@ internal fun SettingsAssetsTab(
                             onToggleEnabled = { onTogglePackEnabled(pack.packId, it) },
                             onDelete = { onDeletePack(pack.packId) }
                         )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "MATRIX RACEFORGE ASSETS (${installedMatrixItems.size})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberGold
+                )
+                installedMatrixItems.forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(TarmacSurfaceHigh.copy(alpha = 0.55f))
+                            .border(1.dp, if (item.isBuiltInStarter) RacingGreen.copy(alpha = 0.5f) else AmberGold.copy(alpha = 0.45f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(item.name, style = MaterialTheme.typography.labelLarge, color = AsphaltWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "${item.kind.label}  ${if (item.isBuiltInStarter) "Starter" else "${formatBytesCompact(item.sizeBytes)}  ${item.sha256Short}"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted,
+                                maxLines = 1
+                            )
+                        }
+                        if (!item.isBuiltInStarter) {
+                            IconButton(
+                                onClick = { onDeleteMatrixAsset(item.filename) },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("assets_mrf_delete_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = ImageVector.vectorResource(R.drawable.ic_delete),
+                                    contentDescription = "Delete ${item.name}",
+                                    tint = FlameOrange,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

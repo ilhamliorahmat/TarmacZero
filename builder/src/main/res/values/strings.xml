@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Matrix Raceforge</string>
+    <string name="tagline">Proprietary 3D Model and World Studio (.mrf)</string>
+    <string name="gles_required_title">OpenGL ES 3.0 Required</string>
+    <string name="gles_required_body">Matrix Raceforge requires OpenGL ES 3.0 support to preview 3D worlds and models.</string>
+</resources>
