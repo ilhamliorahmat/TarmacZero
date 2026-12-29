@@ -335,22 +335,22 @@ object BuiltInTrackRecipes {
         biome = TrackBiome.HIGHLAND,
         weather = TrackWeather.LIGHT_RAIN,
         rawPts = listOf(
-            -0.14f to -0.92f, 0.24f to -0.92f, 0.48f to -0.62f, 0.44f to -0.28f,
-            0.20f to -0.06f, 0.42f to 0.22f, 0.48f to 0.56f, 0.22f to 0.86f,
-            -0.16f to 0.88f, -0.50f to 0.70f, -0.14f to 0.44f, -0.36f to 0.16f,
-            -0.50f to -0.14f, -0.34f to -0.44f, -0.18f to -0.68f, -0.04f to -0.58f
+            -0.46f to -0.62f, 0.08f to -0.66f, 0.62f to -0.62f, 0.96f to -0.34f,
+            0.90f to 0.14f, 0.50f to 0.24f, 0.66f to 0.58f, 0.24f to 0.72f,
+            -0.18f to 0.52f, -0.56f to 0.68f, -0.94f to 0.36f, -0.82f to -0.04f,
+            -0.54f to -0.14f, -0.84f to -0.44f
         ),
         surfaceZones = listOf(
             TrackSurfaceZone(0.00f, 0.34f, TrackSurface.TARMACADAM),
-            TrackSurfaceZone(0.34f, 0.50f, TrackSurface.GRAVEL),
-            TrackSurfaceZone(0.50f, 0.76f, TrackSurface.TARMACADAM),
-            TrackSurfaceZone(0.76f, 0.88f, TrackSurface.GRAVEL),
-            TrackSurfaceZone(0.88f, 1.00f, TrackSurface.TARMACADAM)
+            TrackSurfaceZone(0.34f, 0.52f, TrackSurface.GRAVEL),
+            TrackSurfaceZone(0.52f, 0.78f, TrackSurface.TARMACADAM),
+            TrackSurfaceZone(0.78f, 0.90f, TrackSurface.GRAVEL),
+            TrackSurfaceZone(0.90f, 1.00f, TrackSurface.TARMACADAM)
         ),
         shortcuts = listOf(
-            TrackShortcutSpec(0.20f, 0.34f, TrackSurface.GRAVEL, "GRAVEL SHORTCUT"),
-            TrackShortcutSpec(0.52f, 0.66f, TrackSurface.GRAVEL, "GRAVEL SHORTCUT"),
-            TrackShortcutSpec(0.80f, 0.94f, TrackSurface.GRAVEL, "GRAVEL SHORTCUT")
+            TrackShortcutSpec(0.18f, 0.30f, TrackSurface.GRAVEL, "RIDGE CUT"),
+            TrackShortcutSpec(0.46f, 0.58f, TrackSurface.GRAVEL, "VALLEY CUT"),
+            TrackShortcutSpec(0.74f, 0.86f, TrackSurface.GRAVEL, "PINE BYPASS")
         ),
         jump = null,
         elevation = ElevationProfile(kind = ElevationKind.HIGHLAND, minElev = 0f),

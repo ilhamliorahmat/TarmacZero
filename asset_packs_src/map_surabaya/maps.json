@@ -19,10 +19,9 @@
         "minElev": 0
       },
       "rawPts": [
-        [-0.44, -0.78], [0.00, -0.82], [0.42, -0.78], [0.54, -0.46],
-        [0.44, -0.14], [0.22, 0.04], [0.46, 0.28], [0.44, 0.70],
-        [0.14, 0.88], [-0.22, 0.84], [-0.46, 0.60], [-0.34, 0.24],
-        [-0.50, -0.06], [-0.48, -0.42]
+        [-0.78, -0.62], [-0.18, -0.64], [0.48, -0.64], [0.92, -0.46],
+        [0.90, 0.02], [0.56, 0.28], [0.76, 0.60], [0.18, 0.70],
+        [-0.44, 0.64], [-0.88, 0.34], [-0.66, -0.04], [-0.90, -0.34]
       ],
       "surfaceZones": [
         { "t0": 0.00, "t1": 0.50, "surface": "surabaya_asphalt" },
@@ -30,9 +29,9 @@
         { "t0": 0.64, "t1": 1.00, "surface": "surabaya_asphalt" }
       ],
       "shortcuts": [
-        { "tA": 0.18, "tB": 0.30, "surface": "concrete", "label": "KENJERAN CUT" },
+        { "tA": 0.20, "tB": 0.32, "surface": "concrete", "label": "KENJERAN CUT" },
         { "tA": 0.48, "tB": 0.60, "surface": "concrete", "label": "KOTA LAMA ALLEY" },
-        { "tA": 0.62, "tB": 0.74, "surface": "concrete", "label": "PORT ALLEY CUT" }
+        { "tA": 0.68, "tB": 0.80, "surface": "concrete", "label": "PORT ALLEY CUT" }
       ],
       "jump": {
         "launchStartT": 0.040,
@@ -51,8 +50,8 @@
         "style": "suramadu_pylons"
       },
       "props": [
-        { "type": "tugu_pahlawan", "count": 1, "worldX": -46, "worldZ": 649, "label": "Tugu Pahlawan" },
-        { "type": "sura_baya", "count": 1, "worldX": 93, "worldZ": -603, "label": "Sura Baya" },
+        { "type": "tugu_pahlawan", "count": 1, "worldX": -220, "worldZ": 180, "label": "Tugu Pahlawan" },
+        { "type": "sura_baya", "count": 1, "worldX": 210, "worldZ": -240, "label": "Sura Baya" },
         { "type": "skyscrapers", "count": 56, "minOffset": 34, "maxOffset": 145 },
         { "type": "colonial_buildings", "count": 48, "minOffset": 28, "maxOffset": 110 },
         { "type": "streetlights", "count": 90, "minOffset": 9, "maxOffset": 11 }

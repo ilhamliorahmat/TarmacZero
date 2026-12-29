@@ -1047,8 +1047,79 @@ class TarmacZeroCoreTest {
     }
 
     @Test
-    fun appVersionConfig_is0232BetaBuild13() {
-        assertEquals("0.2.3.2 (Beta)", com.example.BuildConfig.VERSION_NAME)
-        assertEquals(13, com.example.BuildConfig.VERSION_CODE)
+    fun worldSurface_shortcutsAreTangentMatchedAndGentle() {
+        val highland = TrackGenerator.buildTrack(TrackId.HIGHLAND)
+        assertTrue("Highland should have shortcuts", highland.shortcuts.isNotEmpty())
+        for (sc in highland.shortcuts) {
+            val sStart = highland.sampleAt(highland.sampleIndexAtT(sc.spec.tA))
+            val sEnd = highland.sampleAt(highland.sampleIndexAtT(sc.spec.tB))
+            val scStartFwd = sc.samples.first().forward
+            val scEndFwd = sc.samples.last().forward
+            val dotStart = (sStart.forward.x * scStartFwd.x + sStart.forward.z * scStartFwd.z).coerceIn(-1f, 1f)
+            val dotEnd = (sEnd.forward.x * scEndFwd.x + sEnd.forward.z * scEndFwd.z).coerceIn(-1f, 1f)
+            val angleStartDeg = Math.toDegrees(kotlin.math.acos(dotStart.toDouble()))
+            val angleEndDeg = Math.toDegrees(kotlin.math.acos(dotEnd.toDouble()))
+            assertTrue("Shortcut ${sc.spec.label} entry kink too sharp: $angleStartDeg deg", angleStartDeg <= 18.0)
+            assertTrue("Shortcut ${sc.spec.label} exit kink too sharp: $angleEndDeg deg", angleEndDeg <= 18.0)
+        }
+    }
+
+    @Test
+    fun worldSurface_fourWheelGroundingAndPropClearance() {
+        val highland = TrackGenerator.buildTrack(TrackId.HIGHLAND)
+        val ws = highland.worldSurface
+
+        // Unified prop clearance rejects both main road centerlines AND shortcut lanes/mouths
+        val mainSample = highland.sampleAt(120)
+        assertFalse(
+            "Main road centerline must block props",
+            ws.hasPropClearance(mainSample.position.x, mainSample.position.z, margin = 2.0f)
+        )
+        for (sc in highland.shortcuts) {
+            val mid = sc.samples[sc.samples.size / 2]
+            assertFalse(
+                "Shortcut ${sc.spec.label} centerline must block props",
+                ws.hasPropClearance(mid.position.x, mid.position.z, margin = 2.0f)
+            )
+        }
+
+        // Camera floor clamp never dips below terrain
+        val underCam = ws.clampCameraY(mainSample.position.x, -999f, mainSample.position.z, minClearance = 1.85f)
+        assertTrue("Camera floor clamp must stay above ground", underCam >= ws.heightAt(mainSample.position.x, mainSample.position.z) + 1.8f)
+
+        // Car grounded with 4-wheel plane stays >= WorldSurface height
+        val car = com.example.game.physics.CarPhysicsState(
+            id = 0, name = "Test", bodyColorArgb = 0xFFFF5F15.toInt(), accentColorArgb = 0xFF171D23.toInt(),
+            isLocalPlayer = true, isAi = false, isRemote = false,
+            tuning = VehicleTuning.fromUpgrades(com.example.game.model.UpgradeLevels())
+        )
+        car.resetOnGrid(highland, 0)
+        repeat(10) {
+            com.example.game.physics.VehiclePhysics.step(
+                car, com.example.game.model.ControlInput(throttle = 0.7f), highland, 1f / 60f, 1000L, 1, allowMovement = true
+            )
+        }
+        val surfaceH = ws.heightAt(car.x, car.z)
+        assertTrue("Car y (${car.y}) must never sink below WorldSurface ($surfaceH)", car.y >= surfaceH - 0.02f)
+
+        // Driving > 12m off a shortcut cleanly exits car.onShortcut
+        val sc = highland.shortcuts.first()
+        val midSc = sc.samples[sc.samples.size / 2]
+        car.onShortcut = true
+        car.activeShortcutIndex = sc.index
+        car.x = midSc.position.x + midSc.right.x * 22f
+        car.z = midSc.position.z + midSc.right.z * 22f
+        car.vx = 0f
+        car.vz = 0f
+        com.example.game.physics.VehiclePhysics.step(
+            car, com.example.game.model.ControlInput(), highland, 1f / 60f, 1200L, 1, allowMovement = true
+        )
+        assertFalse("Car > 12m off shortcut must exit onShortcut", car.onShortcut)
+    }
+
+    @Test
+    fun appVersionConfig_is0240BetaBuild14() {
+        assertEquals("0.2.4.0 (Beta)", com.example.BuildConfig.VERSION_NAME)
+        assertEquals(14, com.example.BuildConfig.VERSION_CODE)
     }
 }

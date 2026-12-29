@@ -333,8 +333,8 @@ fun RaceHudOverlay(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .width(184.dp)
-                .height(104.dp),
+                .width(248.dp)
+                .height(114.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -367,63 +367,76 @@ fun RaceHudOverlay(
                 }
             }
 
+            val showOffTrackBadge = hud.offTrackMeters > 0.5f && hud.offTrackPenaltyPct > 0
             Column(
                 modifier = Modifier.padding(bottom = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (hud.offTrackMeters > 0.5f && hud.offTrackPenaltyPct > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(slant)
-                                .background(DangerRed.copy(alpha = 0.92f))
-                                .padding(horizontal = 7.dp, vertical = 1.dp)
-                                .testTag("hud_off_track_badge")
-                        ) {
-                            Text(
-                                text = "OFF ${hud.offTrackMeters.toInt()}m -${hud.offTrackPenaltyPct}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AsphaltWhite
-                            )
-                        }
-                    }
-                    if (hud.shortcutActive) {
-                        Box(
-                            modifier = Modifier
-                                .clip(slant)
-                                .background(RacingGreen)
-                                .padding(horizontal = 7.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "SHORTCUT -5%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TarmacDeep
-                            )
-                        }
-                    }
-                    if (hud.drifting) {
-                        Box(
-                            modifier = Modifier
-                                .clip(slant)
-                                .background(AmberGold)
-                                .padding(horizontal = 8.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "DRIFT",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TarmacDeep
-                            )
-                        }
-                    }
-                }
-                val showOffTrackBadge = hud.offTrackMeters > 0.5f && hud.offTrackPenaltyPct > 0
                 if (hud.activeSurfaceLabel.isNotBlank() && !showOffTrackBadge) {
                     Text(
                         text = hud.activeSurfaceLabel.uppercase(),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
-                        color = AmberGold.copy(alpha = 0.9f),
-                        maxLines = 1
+                        color = AmberGold.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        softWrap = false
                     )
+                }
+                if (showOffTrackBadge || hud.shortcutActive || hud.drifting) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (showOffTrackBadge) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(slant)
+                                    .background(DangerRed.copy(alpha = 0.92f))
+                                    .padding(horizontal = 7.dp, vertical = 1.dp)
+                                    .testTag("hud_off_track_badge")
+                            ) {
+                                Text(
+                                    text = "OFF ${hud.offTrackMeters.toInt()}m -${hud.offTrackPenaltyPct}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AsphaltWhite,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        if (hud.shortcutActive) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(slant)
+                                    .background(RacingGreen)
+                                    .padding(horizontal = 7.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "SHORTCUT -5%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TarmacDeep,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        if (hud.drifting) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(slant)
+                                    .background(AmberGold)
+                                    .padding(horizontal = 8.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "DRIFT",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TarmacDeep,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                 }
                 Text(
                     text = hud.speedKmh.toString().padStart(3, '0'),
@@ -432,12 +445,16 @@ fun RaceHudOverlay(
                         lineHeight = 34.sp,
                         fontStyle = FontStyle.Italic
                     ),
-                    color = if (hud.drifting) FlameOrange else AsphaltWhite
+                    color = if (hud.drifting) FlameOrange else AsphaltWhite,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Text(
                     text = "KM/H",
                     style = MaterialTheme.typography.labelSmall,
-                    color = SlateMuted
+                    color = SlateMuted,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

@@ -4,6 +4,7 @@ import com.example.game.model.CarCatalog
 import com.example.game.model.CarSpec
 import com.example.game.model.CarUpgradeLevels
 import com.example.game.model.ControlInput
+import com.example.game.model.ProceduralCarBlueprints
 import com.example.game.model.UpgradeLevels
 import com.example.game.model.normalizeAngleRad
 import com.example.game.track.TrackDefinition
@@ -12,6 +13,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -183,6 +185,18 @@ class CarPhysicsState(
         val proj = track.projectPoint(x, z, null)
         sampleIndex = proj.sampleIndex
         lastNormProgress = proj.normalizedProgress
+        val gridAnchors = ProceduralCarBlueprints.forCar(skinId).wheelAnchors()
+        val halfTr = gridAnchors.firstOrNull()?.x?.let { abs(it) } ?: 0.78f
+        val halfWb = gridAnchors.firstOrNull()?.z?.let { abs(it) } ?: 1.26f
+        val gridPlane = track.worldSurface.sampleWheelPlane(x, z, yaw, halfTr, halfWb) { wx, wz ->
+            max(
+                track.worldSurface.heightAt(wx, wz),
+                TrackGenerator.groundHeightInterpolated(track, wx, wz, proj.sampleIndex)
+            )
+        }
+        y = gridPlane.centerY
+        pitch = gridPlane.pitch
+        roll = gridPlane.roll
         lap = 1
         // Grid starts just behind start/finish line; arm finish only after checkpoints 1..3
         checkpointMask = 0
@@ -216,6 +230,7 @@ object VehiclePhysics {
     const val OFF_TRACK_PENALTY_PER_METER = 0.02f
     const val OFF_TRACK_PENALTY_CAP = 0.60f
     const val SHORTCUT_SPEED_MULTIPLIER = 0.95f
+    const val SHORTCUT_EXIT_DISTANCE_M = 12.0f
     private const val WORLD_SAFETY_LEASH_M = 120f
 
     fun offTrackPenaltyFraction(offTrackMeters: Float): Float {
@@ -416,8 +431,12 @@ object VehiclePhysics {
         if (activeShortcut != null) {
             val scProj = activeShortcutProj ?: activeShortcut.projectPoint(car.x, car.z)
             activeShortcutProj = scProj
-            if (scProj.sample.index >= 8 && scProj.sample.nearShortcutMouth && mainProj.distanceSq < (track.roadHalfWidth * 0.90f).let { it * it }) {
-                // Rejoined main road cleanly
+            val scOff = max(0f, abs(scProj.lateralOffset) - activeShortcut.halfWidth)
+            val rejoinedMain = scProj.sample.index >= 8 &&
+                scProj.sample.nearShortcutMouth &&
+                mainProj.distanceSq < (track.roadHalfWidth * 0.90f).let { it * it }
+            if (rejoinedMain || scOff > SHORTCUT_EXIT_DISTANCE_M) {
+                // Cleanly exit shortcut when rejoining main road OR drifting > 12m off the shortcut lane
                 car.onShortcut = false
                 car.activeShortcutIndex = -1
                 car.shortcutT = 0f
@@ -427,8 +446,14 @@ object VehiclePhysics {
                 effectiveSample = mainProj.sample
                 effectiveNormProgress = mainProj.normalizedProgress
                 offTrackMeters = max(0f, abs(mainProj.lateralOffset) - track.roadHalfWidth)
+                if (abs(mainProj.lateralOffset) > WORLD_SAFETY_LEASH_M) {
+                    val pushSide = if (mainProj.lateralOffset >= 0f) 1f else -1f
+                    val pushBack = abs(mainProj.lateralOffset) - WORLD_SAFETY_LEASH_M
+                    car.x -= mainProj.sample.right.x * pushSide * pushBack
+                    car.z -= mainProj.sample.right.z * pushSide * pushBack
+                }
             } else {
-                offTrackMeters = max(0f, abs(scProj.lateralOffset) - activeShortcut.halfWidth)
+                offTrackMeters = scOff
                 car.shortcutT = scProj.normalizedProgress
                 car.sampleIndex = track.sampleIndexAtT(scProj.normalizedProgress)
                 effectiveSample = scProj.sample
@@ -467,7 +492,7 @@ object VehiclePhysics {
             forwardVel = dampedSpeed
         }
         car.offTrackMeters = offTrackMeters
-        car.offTrackPenaltyPct = (penaltyFrac * 100f).toInt().coerceIn(0, 60)
+        car.offTrackPenaltyPct = (penaltyFrac * 100f).roundToInt().coerceIn(0, 60)
 
         // Jump airborne state & parabolic flight height
         val jump = track.jump
@@ -485,36 +510,71 @@ object VehiclePhysics {
             effectiveSample.surface.displayName
         }
 
-        // Smooth elevation & slope pitch (interpolated continuously on both main road and shortcuts)
-        val targetY = if (car.onShortcut && activeShortcut != null && activeShortcutProj != null) {
-            activeShortcut.interpolatedHeightAt(car.x, car.z, activeShortcutProj)
-        } else if (inAirGap && jump != null) {
-            effectiveSample.baseY + jump.airborneArcOffsetAt(effectiveSample.t)
-        } else {
-            TrackGenerator.surfaceHeightAt(track, car.x, car.z, car.sampleIndex, offTrackMeters)
-        }
-        val yLerpRate = when {
-            inAirGap -> 26f * dt
-            car.onShortcut -> 14f * dt
-            else -> 18f * dt
-        }
-        car.y += (targetY - car.y) * min(1f, yLerpRate)
-        val targetPitch = if (inAirGap && jump != null) {
+        // Unified 4-wheel surface contact grounding on WorldSurface (zero hover, zero underground sinking)
+        val worldSurface = track.worldSurface
+        val wheelAnchors = ProceduralCarBlueprints.forCar(car.skinId).wheelAnchors()
+        val halfTrack = wheelAnchors.firstOrNull()?.x?.let { abs(it) } ?: 0.78f
+        val halfWheelbase = wheelAnchors.firstOrNull()?.z?.let { abs(it) } ?: 1.26f
+
+        val targetY: Float
+        val targetPitch: Float
+        val targetRoll: Float
+        if (inAirGap && jump != null) {
+            targetY = max(
+                worldSurface.heightAt(car.x, car.z),
+                effectiveSample.baseY + jump.airborneArcOffsetAt(effectiveSample.t)
+            )
             val u = ((effectiveSample.t - jump.gapStartT) / (jump.gapEndT - jump.gapStartT).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
-            ((u - 0.5f) * 0.28f)
+            targetPitch = (u - 0.5f) * 0.28f
+            targetRoll = car.roll * 0.92f
         } else {
-            TrackGenerator.slopePitchAt(effectiveSample, car.headingYaw) +
-                (if (isBraking && speedAbs > 3f) 0.045f else if (throttle > 0.2f) -0.032f else 0f)
-        }
-        val targetRoll = if (inAirGap) {
-            car.roll * 0.92f
-        } else {
-            (-steerInput * (speedAbs / car.tuning.maxForwardSpeedMps).coerceIn(0f, 1f) * 0.11f) +
-                (lateralVel * -0.008f).coerceIn(-0.08f, 0.08f)
+            val blend = (offTrackMeters / 6f).coerceIn(0f, 1f)
+            val blendS = blend * blend * (3f - 2f * blend)
+            val roadCenterY = if (car.onShortcut && activeShortcut != null && activeShortcutProj != null) {
+                activeShortcut.interpolatedHeightAt(car.x, car.z, activeShortcutProj)
+            } else {
+                TrackGenerator.groundHeightInterpolated(track, car.x, car.z, car.sampleIndex)
+            }
+            val supportSampler: (Float, Float) -> Float = { wx, wz ->
+                val terrainH = worldSurface.heightAt(wx, wz)
+                if (blendS >= 0.99f) {
+                    terrainH
+                } else {
+                    val laneY = if (car.onShortcut && activeShortcut != null && activeShortcutProj != null) {
+                        activeShortcut.interpolatedHeightAt(wx, wz, activeShortcutProj)
+                    } else {
+                        TrackGenerator.groundHeightInterpolated(track, wx, wz, car.sampleIndex)
+                    }
+                    // Blended smoothly into sculpted terrain off-track; never sinks beneath WorldSurface
+                    max(terrainH, laneY + (terrainH - laneY) * blendS)
+                }
+            }
+            val plane = worldSurface.sampleWheelPlane(
+                x = car.x,
+                z = car.z,
+                headingYaw = car.headingYaw,
+                halfTrack = halfTrack,
+                halfWheelbase = halfWheelbase,
+                heightSampler = supportSampler
+            )
+            val laneFloor = if (offTrackMeters <= 0.1f) max(plane.centerY, roadCenterY) else plane.centerY
+            targetY = max(laneFloor, worldSurface.heightAt(car.x, car.z))
+            targetPitch = plane.pitch +
+                (if (isBraking && speedAbs > 3f) 0.036f else if (throttle > 0.2f) -0.024f else 0f)
+            targetRoll = plane.roll +
+                (-steerInput * (speedAbs / car.tuning.maxForwardSpeedMps).coerceIn(0f, 1f) * 0.09f) +
+                (lateralVel * -0.006f).coerceIn(-0.06f, 0.06f)
         }
 
-        car.pitch += (targetPitch - car.pitch) * min(1f, 8f * dt)
-        car.roll += (targetRoll - car.roll) * min(1f, 10f * dt)
+        val yLerpRate = if (inAirGap) 26f * dt else 22f * dt
+        car.y += (targetY - car.y) * min(1f, yLerpRate)
+        if (!inAirGap) {
+            val minGroundY = worldSurface.heightAt(car.x, car.z)
+            if (car.y < minGroundY) car.y = minGroundY
+        }
+
+        car.pitch += (targetPitch - car.pitch) * min(1f, 10f * dt)
+        car.roll += (targetRoll - car.roll) * min(1f, 12f * dt)
 
         val targetWheelSteer = -steerInput * 0.48f
         car.wheelSteer += (targetWheelSteer - car.wheelSteer) * min(1f, 14f * dt)

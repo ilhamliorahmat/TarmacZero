@@ -19,10 +19,9 @@
         "minElev": 0
       },
       "rawPts": [
-        [-0.40, -0.82], [0.06, -0.88], [0.40, -0.78], [0.46, -0.44],
-        [0.24, -0.26], [0.48, -0.02], [0.46, 0.42], [0.32, 0.80],
-        [-0.04, 0.88], [-0.36, 0.78], [-0.44, 0.36], [-0.44, -0.10],
-        [-0.44, -0.50]
+        [-0.72, -0.58], [-0.14, -0.68], [0.52, -0.62], [0.92, -0.32],
+        [0.86, 0.24], [0.46, 0.56], [-0.02, 0.34], [-0.36, 0.68],
+        [-0.86, 0.48], [-0.94, -0.04], [-0.72, -0.30]
       ],
       "surfaceZones": [
         { "t0": 0.00, "t1": 0.28, "surface": "city_asphalt" },
@@ -30,9 +29,9 @@
         { "t0": 0.44, "t1": 1.00, "surface": "city_asphalt" }
       ],
       "shortcuts": [
-        { "tA": 0.12, "tB": 0.24, "surface": "concrete", "label": "JALAN TIKUS" },
-        { "tA": 0.48, "tB": 0.60, "surface": "concrete", "label": "UNDERPASS CUT" },
-        { "tA": 0.63, "tB": 0.72, "surface": "concrete", "label": "SERVICE ALLEY" }
+        { "tA": 0.14, "tB": 0.26, "surface": "concrete", "label": "JALAN TIKUS" },
+        { "tA": 0.44, "tB": 0.56, "surface": "concrete", "label": "UNDERPASS CUT" },
+        { "tA": 0.62, "tB": 0.72, "surface": "concrete", "label": "SERVICE ALLEY" }
       ],
       "jump": {
         "launchStartT": 0.760,
@@ -51,8 +50,8 @@
         "style": "flyover_road"
       },
       "props": [
-        { "type": "monas", "count": 1, "worldX": -48, "worldZ": -477, "label": "Monas" },
-        { "type": "bundaran_hi", "count": 1, "worldX": 143, "worldZ": -1239, "label": "Bundaran HI" },
+        { "type": "monas", "count": 1, "worldX": -180, "worldZ": -260, "label": "Monas" },
+        { "type": "bundaran_hi", "count": 1, "worldX": 260, "worldZ": -120, "label": "Bundaran HI" },
         { "type": "skyscrapers", "count": 115, "minOffset": 34, "maxOffset": 150 },
         { "type": "streetlights", "count": 220, "minOffset": 9, "maxOffset": 11 },
         { "type": "gantry_sign", "count": 1, "tPos": 0.08, "label": "SUDIRMAN" },

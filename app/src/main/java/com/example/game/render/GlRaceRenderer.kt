@@ -81,6 +81,7 @@ class GlRaceRenderer(
     private val trackMeshes = mutableMapOf<Triple<TrackId, TrackBiome, Int>, TrackMeshBundle>()
     private val offscreenTarget = OffscreenRenderTarget()
     private val weatherRenderer = WeatherEffectRenderer()
+    private val contactShadowRenderer = ContactShadowRenderer()
     private var importedAssets: ImportedAssetGpuSet? = null
     private var proceduralTextures: ProceduralBiomeTextureSet? = null
     private val nearestLampBuf = FloatArray(ShaderProgram.MAX_DYNAMIC_LAMPS * 3)
@@ -133,6 +134,7 @@ class GlRaceRenderer(
 
         shader = ShaderProgram()
         weatherRenderer.initGl()
+        contactShadowRenderer.initGl()
         carMeshesById.values.forEach { it.release() }
         carMeshesById.clear()
         lastCarBlueprintRevision = -1
@@ -333,6 +335,23 @@ class GlRaceRenderer(
             tintArgb = snap.garageTintArgb
         )
         drawCar(s, previewCar)
+        contactShadowRenderer.beginPass()
+        val (_, pBp) = carMeshFor(previewCar.skinId)
+        val (pHalfW, pHalfL) = pBp.computeFootprintHalfExtents()
+        contactShadowRenderer.drawShadow(
+            vpMatrix = vpMatrix,
+            x = previewCar.x,
+            y = previewCar.y,
+            z = previewCar.z,
+            yawRad = previewCar.headingYaw,
+            pitchRad = previewCar.pitch,
+            rollRad = previewCar.roll,
+            halfWidth = pHalfW,
+            halfLength = pHalfL,
+            alpha = 0.52f
+        )
+        contactShadowRenderer.endPass()
+        s.use()
     }
 
     private fun drawWorldScene(
@@ -371,13 +390,14 @@ class GlRaceRenderer(
         }
         Matrix.perspectiveM(projMatrix, 0, fov, aspectRatio, 0.35f, distParams.farClip)
 
+        val activeTrackDef = TrackGenerator.getTrack(snap.trackId, snap.assets.mapRecipesById, snap.slopePct)
+        val worldSurface = activeTrackDef.worldSurface
         if (isMenuOrbit) {
-            val track = TrackGenerator.getTrack(snap.trackId, snap.assets.mapRecipesById, snap.slopePct)
-            val anchor = track.sampleAt(0).position
+            val anchor = activeTrackDef.sampleAt(0).position
             val orbitAngle = snap.menuTimeSec * 0.28f
             camPosX = anchor.x + sin(orbitAngle) * 12.5f
             camPosZ = anchor.z + cos(orbitAngle) * 12.5f - 6.0f
-            camPosY = anchor.y + 4.8f
+            camPosY = worldSurface.clampCameraY(camPosX, anchor.y + 4.8f, camPosZ, minClearance = 2.0f)
             Matrix.setLookAtM(viewMatrix, 0, camPosX, camPosY, camPosZ, anchor.x, anchor.y + 0.9f, anchor.z - 5.5f, 0f, 1f, 0f)
         } else if (focusCar != null) {
             val dxJump = focusCar.x - lastFocusX
@@ -405,8 +425,10 @@ class GlRaceRenderer(
             }
 
             camPosX = focusCar.x - sin(camYaw) * camDist
-            camPosY = camY
             camPosZ = focusCar.z - cos(camYaw) * camDist
+            val safeCamY = worldSurface.clampCameraY(camPosX, camY, camPosZ, minClearance = 1.85f)
+            camPosY = safeCamY
+            if (safeCamY > camY) camY = safeCamY
             val lookX = focusCar.x + sin(camYaw) * 6.5f
             val lookY = focusCar.y + 1.15f
             val lookZ = focusCar.z + cos(camYaw) * 6.5f
@@ -452,27 +474,8 @@ class GlRaceRenderer(
             GLES30.glUniform1f(s.uHeadlightActive, 0f)
         }
 
-        // Distance-culled chunked road & track geometry
-        Matrix.setIdentityM(modelMatrix, 0)
-        val asphaltTex = importedAssets?.textures?.get(AssetSlot.ASPHALT_TEX) ?: proceduralTextures?.roadTex
+        // 1. Unified 3D heightfield terrain sculpture drawn first
         val chunkFar = distParams.farClip
-        for (chunk in trackBundle.roadChunks) {
-            val dx = chunk.centerX - camPosX
-            val dz = chunk.centerZ - camPosZ
-            val limit = chunkFar + chunk.radius
-            if (dx * dx + dz * dz > limit * limit) continue
-            drawMesh(
-                s,
-                chunk.mesh,
-                modelMatrix,
-                tintArgb = null,
-                brakeGlow = 0f,
-                texture = asphaltTex,
-                roughness = if (biome.isNight) 0.36f else 0.72f
-            )
-        }
-
-        // Distance-culled chunked 3D heightfield terrain (seamless across road edges & hills)
         val groundTex = importedAssets?.textures?.get(AssetSlot.GROUND_TEX) ?: proceduralTextures?.groundFor(biome)
         Matrix.setIdentityM(modelMatrix, 0)
         for (chunk in trackBundle.terrainChunks) {
@@ -490,6 +493,28 @@ class GlRaceRenderer(
                 roughness = 0.88f
             )
         }
+
+        // 2. Conformal roads & shortcuts stamped cleanly over terrain via GL_POLYGON_OFFSET_FILL
+        val asphaltTex = importedAssets?.textures?.get(AssetSlot.ASPHALT_TEX) ?: proceduralTextures?.roadTex
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glPolygonOffset(-1.5f, -1.5f)
+        Matrix.setIdentityM(modelMatrix, 0)
+        for (chunk in trackBundle.roadChunks) {
+            val dx = chunk.centerX - camPosX
+            val dz = chunk.centerZ - camPosZ
+            val limit = chunkFar + chunk.radius
+            if (dx * dx + dz * dz > limit * limit) continue
+            drawMesh(
+                s,
+                chunk.mesh,
+                modelMatrix,
+                tintArgb = null,
+                brakeGlow = 0f,
+                texture = asphaltTex,
+                roughness = if (biome.isNight) 0.36f else 0.72f
+            )
+        }
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         // Deep safety floor far beneath hills so outer horizon stays solid
         Matrix.setIdentityM(modelMatrix, 0)
         if (trackBundle.isLargeLoop) {
@@ -563,6 +588,30 @@ class GlRaceRenderer(
             drawCar(s, car)
         }
 
+        // Soft conformed contact shadows directly under all 4 tires (fade softly when airborne)
+        contactShadowRenderer.beginPass()
+        for (car in snap.cars) {
+            val (_, bp) = carMeshFor(car.skinId)
+            val (halfW, halfL) = bp.computeFootprintHalfExtents()
+            val groundY = worldSurface.heightAt(car.x, car.z)
+            val heightAbove = (car.y - groundY).coerceAtLeast(0f)
+            val shadowAlpha = (0.48f - heightAbove * 0.08f).coerceIn(0.10f, 0.48f)
+            val shadowY = if (heightAbove > 0.35f) groundY else car.y
+            contactShadowRenderer.drawShadow(
+                vpMatrix = vpMatrix,
+                x = car.x,
+                y = shadowY,
+                z = car.z,
+                yawRad = car.headingYaw,
+                pitchRad = car.pitch,
+                rollRad = car.roll,
+                halfWidth = halfW,
+                halfLength = halfL,
+                alpha = shadowAlpha
+            )
+        }
+        contactShadowRenderer.endPass()
+
         weatherTimeSec += frameDt
         if (weatherTimeSec > 10_000f) weatherTimeSec -= 10_000f
         weatherRenderer.draw(vpMatrix, camPosX, camPosY, camPosZ, weather, weatherTimeSec)
@@ -571,7 +620,7 @@ class GlRaceRenderer(
     private fun drawCar(s: ShaderProgram, car: CarRenderState) {
         val (meshes, bp) = carMeshFor(car.skinId)
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, car.x, car.y + 0.04f, car.z)
+        Matrix.translateM(modelMatrix, 0, car.x, car.y, car.z)
         Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.headingYaw.toDouble()).toFloat(), 0f, 1f, 0f)
         Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.pitch.toDouble()).toFloat(), 1f, 0f, 0f)
         Matrix.rotateM(modelMatrix, 0, Math.toDegrees(car.roll.toDouble()).toFloat(), 0f, 0f, 1f)

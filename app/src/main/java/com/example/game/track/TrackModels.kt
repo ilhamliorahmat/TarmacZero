@@ -127,6 +127,10 @@ data class TrackDefinition(
 ) {
     val sampleCount: Int get() = samples.size
 
+    val worldSurface: WorldSurface by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        WorldSurface.build(this)
+    }
+
     fun sampleAt(index: Int): TrackSample {
         val n = samples.size
         val wrapped = ((index % n) + n) % n

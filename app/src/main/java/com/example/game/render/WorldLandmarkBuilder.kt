@@ -23,70 +23,88 @@ object WorldLandmarkBuilder {
         track: TrackDefinition,
         biome: TrackBiome,
         staticChunksOut: MutableList<TrackChunk>,
+        roadChunksOut: MutableList<TrackChunk>,
         buildingChunksOut: MutableList<TrackChunk>,
         terrainHeightAt: ((Float, Float) -> Float)? = null,
         eastShoreX: Float? = null,
         oceanY: Float = -2.4f
     ) {
         val sampleGroundY: (Float, Float) -> Float = { x, z ->
-            terrainHeightAt?.invoke(x, z) ?: groundYAt(track, x, z)
+            terrainHeightAt?.invoke(x, z) ?: track.worldSurface.heightAt(x, z)
         }
         val mb = MeshBuilder(32_768)
+        val scRoadMb = MeshBuilder(8_192)
         val bldMb = MeshBuilder(16_384)
         val recipe = track.recipe
 
-        // 1. Driveable chord shortcuts (7.0 m wide ribbons + skirt apron + entry bollards)
+        // 1. Conformal driveable chord shortcuts (7.0 m wide ribbons drawn in roadChunks polygon-offset pass)
         for (sc in track.shortcuts) {
             val hw = sc.halfWidth
             val surf = sc.spec.surface
+            var scV = 0f
             for (k in 0 until sc.samples.lastIndex) {
                 val s0 = sc.samples[k]
                 val s1 = sc.samples[k + 1]
                 val col = if (k % 2 == 0) surf.roadA else surf.roadB
-                val lift = Vec3(0f, 0.08f, 0f)
-                val skirtDrop = Vec3(0f, -0.85f, 0f)
-                mb.addQuad(
-                    s0.position - s0.right * hw + lift,
-                    s0.position + s0.right * hw + lift,
-                    s1.position + s1.right * hw + lift,
-                    s1.position - s1.right * hw + lift,
+                val segLen = (s1.position - s0.position).length()
+                val nextV = scV + segLen / 10f
+                scRoadMb.addQuadUv(
+                    s0.position - s0.right * hw,
+                    s0.position + s0.right * hw,
+                    s1.position + s1.right * hw,
+                    s1.position - s1.right * hw,
+                    0f, scV,
+                    1.2f, scV,
+                    1.2f, nextV,
+                    0f, nextV,
                     col.r, col.g, col.b
                 )
-                // Edge marker strip + sloped ground skirt so ribbon never floats on hillsides
+                scV = nextV
+
+                // Subtle conformal edge marker strips + welded shoulder apron meeting WorldSurface flush
                 val edgeW = 0.24f
+                val liftEdge = Vec3(0f, 0.03f, 0f)
                 mb.addQuad(
-                    s0.position - s0.right * (hw + edgeW) + lift,
-                    s0.position - s0.right * hw + lift,
-                    s1.position - s1.right * hw + lift,
-                    s1.position - s1.right * (hw + edgeW) + lift,
+                    s0.position - s0.right * (hw + edgeW) + liftEdge,
+                    s0.position - s0.right * hw + liftEdge,
+                    s1.position - s1.right * hw + liftEdge,
+                    s1.position - s1.right * (hw + edgeW) + liftEdge,
                     surf.edgeLine.r, surf.edgeLine.g, surf.edgeLine.b
                 )
                 mb.addQuad(
-                    s0.position + s0.right * hw + lift,
-                    s0.position + s0.right * (hw + edgeW) + lift,
-                    s1.position + s1.right * (hw + edgeW) + lift,
-                    s1.position + s1.right * hw + lift,
+                    s0.position + s0.right * hw + liftEdge,
+                    s0.position + s0.right * (hw + edgeW) + liftEdge,
+                    s1.position + s1.right * (hw + edgeW) + liftEdge,
+                    s1.position + s1.right * hw + liftEdge,
                     surf.edgeLine.r, surf.edgeLine.g, surf.edgeLine.b
                 )
+                val l0 = s0.position - s0.right * (hw + 1.15f)
+                val l1 = s1.position - s1.right * (hw + 1.15f)
+                val r0 = s0.position + s0.right * (hw + 1.15f)
+                val r1 = s1.position + s1.right * (hw + 1.15f)
+                val skL0 = Vec3(l0.x, sampleGroundY(l0.x, l0.z) - 0.12f, l0.z)
+                val skL1 = Vec3(l1.x, sampleGroundY(l1.x, l1.z) - 0.12f, l1.z)
+                val skR0 = Vec3(r0.x, sampleGroundY(r0.x, r0.z) - 0.12f, r0.z)
+                val skR1 = Vec3(r1.x, sampleGroundY(r1.x, r1.z) - 0.12f, r1.z)
                 mb.addQuad(
-                    s0.position - s0.right * (hw + 0.9f) + skirtDrop,
-                    s0.position - s0.right * (hw + edgeW) + lift,
-                    s1.position - s1.right * (hw + edgeW) + lift,
-                    s1.position - s1.right * (hw + 0.9f) + skirtDrop,
+                    skL0,
+                    s0.position - s0.right * (hw + edgeW),
+                    s1.position - s1.right * (hw + edgeW),
+                    skL1,
                     biome.shoulderA.r, biome.shoulderA.g, biome.shoulderA.b
                 )
                 mb.addQuad(
-                    s0.position + s0.right * (hw + edgeW) + lift,
-                    s0.position + s0.right * (hw + 0.9f) + skirtDrop,
-                    s1.position + s1.right * (hw + 0.9f) + skirtDrop,
-                    s1.position + s1.right * (hw + edgeW) + lift,
+                    s0.position + s0.right * (hw + edgeW),
+                    skR0,
+                    skR1,
+                    s1.position + s1.right * (hw + edgeW),
                     biome.shoulderB.r, biome.shoulderB.g, biome.shoulderB.b
                 )
             }
-            // High-visibility emissive entry/exit bollards
+            // High-visibility emissive entry/exit bollards placed safely outside lane edges
             listOf(sc.samples.first(), sc.samples.last()).forEach { mouth ->
                 for (side in listOf(-1f, 1f)) {
-                    val bp = mouth.position + mouth.right * (side * (hw + 0.55f))
+                    val bp = mouth.position + mouth.right * (side * (hw + 0.65f))
                     mb.addBox(bp.x, bp.y + 0.75f, bp.z, 0.32f, 1.5f, 0.32f, 0.98f, 0.52f, 0.08f)
                     mb.addBox(bp.x, bp.y + 1.42f, bp.z, 0.42f, 0.28f, 0.42f, 1.0f, 0.90f, 0.35f, a = 0f)
                 }
@@ -165,6 +183,10 @@ object WorldLandmarkBuilder {
         if (data.isNotEmpty()) {
             staticChunksOut.add(TrackChunk(cx, cz, rad, GlMesh(data)))
         }
+        val scRoadData = scRoadMb.toFloatArray()
+        if (scRoadData.isNotEmpty()) {
+            roadChunksOut.add(TrackChunk(cx, cz, rad, GlMesh(scRoadData)))
+        }
         val bldData = bldMb.toFloatArray()
         if (bldData.isNotEmpty()) {
             buildingChunksOut.add(TrackChunk(cx, cz, rad, GlMesh(bldData)))
@@ -194,8 +216,7 @@ object WorldLandmarkBuilder {
                 val dist = minClear + 4f + nextFloat() * 44f
                 val pos = s.position + s.right * (side * dist)
                 if (eastShoreX != null && pos.x > eastShoreX - 6f) continue
-                val check = track.projectPoint(pos.x, pos.z, i)
-                if (abs(check.lateralOffset) < track.roadHalfWidth + 11f) continue
+                if (!track.worldSurface.hasPropClearance(pos.x, pos.z, margin = 10.5f)) continue
                 val y = sampleGroundY(pos.x, pos.z)
                 val sc = 0.85f + nextFloat() * 0.65f
                 when {
@@ -234,8 +255,10 @@ object WorldLandmarkBuilder {
                         if (nextFloat() < 0.65f) {
                             val bx = pos.x + (nextFloat() - 0.5f) * 6f
                             val bz = pos.z + (nextFloat() - 0.5f) * 6f
-                            val by = sampleGroundY(bx, bz)
-                            mb.addFoliagePuff(bx, by + 0.48f, bz, 1.8f, 1.1f, 1.7f, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b, 5)
+                            if (track.worldSurface.hasPropClearance(bx, bz, margin = 8.0f)) {
+                                val by = sampleGroundY(bx, bz)
+                                mb.addFoliagePuff(bx, by + 0.48f, bz, 1.8f, 1.1f, 1.7f, biome.foliageB.r, biome.foliageB.g, biome.foliageB.b, 5)
+                            }
                         }
                     }
                 }
@@ -449,10 +472,8 @@ object WorldLandmarkBuilder {
             val offset = prop.minOffset + (prop.maxOffset - prop.minOffset) * nextFloat()
             val pos = s.position + s.right * (side * maxOf(offset, minClear))
             if (eastShoreX != null && pos.x > eastShoreX - 6f) continue
+            if (!track.worldSurface.hasPropClearance(pos.x, pos.z, margin = 6.5f)) continue
             val y = sampleGroundY(pos.x, pos.z)
-
-            val check = track.projectPoint(pos.x, pos.z, sIdx)
-            if (abs(check.lateralOffset) < minClear) continue
 
             when (prop.type) {
                 LandmarkType.SKYSCRAPERS -> {

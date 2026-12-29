@@ -269,17 +269,27 @@ object TrackGenerator {
             val chordDx = end.position.x - start.position.x
             val chordDz = end.position.z - start.position.z
             val chordLen = sqrt(chordDx * chordDx + chordDz * chordDz)
-            if (chordLen < 25f) return@forEachIndexed
+            if (chordLen < 45f) return@forEachIndexed
 
-            // Subtle curve offset toward inside/alternating side so shortcut reads clearly as a trail
-            val perpX = -chordDz / chordLen
-            val perpZ = chordDx / chordLen
-            val bendSign = if (idx % 2 == 0) 1f else -1f
-            val bendAmp = min(55f, chordLen * 0.14f) * bendSign
-            val ctrlX = (start.position.x + end.position.x) * 0.5f + perpX * bendAmp
-            val ctrlZ = (start.position.z + end.position.z) * 0.5f + perpZ * bendAmp
+            // Tangent-matched cubic Bezier: leaves and rejoins the main road smoothly (~0 deg kink, zero pointy snaps)
+            val t0 = Vec3(start.forward.x, 0f, start.forward.z).normalized()
+            val t1 = Vec3(end.forward.x, 0f, end.forward.z).normalized()
+            val chordDir = Vec3(chordDx / chordLen, 0f, chordDz / chordLen)
+            val dot0 = (t0.x * chordDir.x + t0.z * chordDir.z).coerceIn(0.25f, 1f)
+            val dot1 = (t1.x * chordDir.x + t1.z * chordDir.z).coerceIn(0.25f, 1f)
+            val lead0 = (chordLen * (0.24f + 0.10f * dot0)).coerceIn(28f, 220f)
+            val lead1 = (chordLen * (0.24f + 0.10f * dot1)).coerceIn(28f, 220f)
 
-            val segCount = 72
+            val p0x = start.position.x
+            val p0z = start.position.z
+            val p1x = p0x + t0.x * lead0
+            val p1z = p0z + t0.z * lead0
+            val p3x = end.position.x
+            val p3z = end.position.z
+            val p2x = p3x - t1.x * lead1
+            val p2z = p3z - t1.z * lead1
+
+            val segCount = 80
             val xs = FloatArray(segCount + 1)
             val zs = FloatArray(segCount + 1)
             val ys = FloatArray(segCount + 1)
@@ -288,31 +298,39 @@ object TrackGenerator {
             for (k in 0..segCount) {
                 val u = k.toFloat() / segCount.toFloat()
                 val iu = 1f - u
-                val x = iu * iu * start.position.x + 2f * iu * u * ctrlX + u * u * end.position.x
-                val z = iu * iu * start.position.z + 2f * iu * u * ctrlZ + u * u * end.position.z
+                val b0 = iu * iu * iu
+                val b1 = 3f * iu * iu * u
+                val b2 = 3f * iu * u * u
+                val b3 = u * u * u
+                val x = b0 * p0x + b1 * p1x + b2 * p2x + b3 * p3x
+                val z = b0 * p0z + b1 * p1z + b2 * p2z + b3 * p3z
                 val terrainY = if (recipe.hasHills) {
                     recipe.elevation.evaluate(x, z, slopePct)
                 } else {
                     recipe.elevation.baseOffset
                 }
-                // C1-continuous smoothstep baseline connecting start & end heights without midpoint step
+                // C1-continuous smoothstep baseline connecting start & end heights gently across hills
                 val s = u * u * (3f - 2f * u)
                 val baselineY = startY + (endY - startY) * s
                 val hillEnvelope = kotlin.math.sin(u * Math.PI).toFloat()
-                val weight = hillEnvelope * hillEnvelope * 0.72f
+                val weight = hillEnvelope * hillEnvelope * 0.65f
                 xs[k] = x
                 zs[k] = z
                 ys[k] = baselineY * (1f - weight) + terrainY * weight
             }
-            // Two-pass smoothing removes any ridge crest kinks while pinning entry/exit flush to road
-            for (pass in 0 until 2) {
-                val copy = ys.copyOf()
-                for (k in 1 until segCount) {
-                    ys[k] = copy[k - 1] * 0.25f + copy[k] * 0.5f + copy[k + 1] * 0.25f
+            // Three-pass smoothing keeps curves silky gentle while pinning entry/exit flush to main road
+            for (pass in 0 until 3) {
+                val copyX = xs.copyOf()
+                val copyZ = zs.copyOf()
+                val copyY = ys.copyOf()
+                for (k in 2 until segCount - 1) {
+                    xs[k] = copyX[k - 1] * 0.2f + copyX[k] * 0.6f + copyX[k + 1] * 0.2f
+                    zs[k] = copyZ[k - 1] * 0.2f + copyZ[k] * 0.6f + copyZ[k + 1] * 0.2f
+                    ys[k] = copyY[k - 1] * 0.25f + copyY[k] * 0.5f + copyY[k + 1] * 0.25f
                 }
             }
-            ys[0] = startY
-            ys[segCount] = endY
+            xs[0] = p0x; zs[0] = p0z; ys[0] = startY
+            xs[segCount] = p3x; zs[segCount] = p3z; ys[segCount] = endY
             val pts = ArrayList<Vec3>(segCount + 1)
             for (k in 0..segCount) {
                 pts.add(Vec3(xs[k], ys[k], zs[k]))
@@ -343,7 +361,7 @@ object TrackGenerator {
                         t = spec.tA + (spec.tB - spec.tA) * u,
                         baseY = curr.y,
                         inGap = false,
-                        nearShortcutMouth = (k <= 2 || k >= pts.lastIndex - 2)
+                        nearShortcutMouth = (k <= 3 || k >= pts.lastIndex - 3)
                     )
                 )
             }

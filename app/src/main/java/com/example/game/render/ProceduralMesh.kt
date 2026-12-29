@@ -731,26 +731,22 @@ object ProceduralGeometryFactory {
     private fun hasRoadClearance(
         pos: Vec3,
         ignoreIdx: Int,
-        minClearance: Float,
+        marginFromEdge: Float,
         track: TrackDefinition
     ): Boolean {
-        val n = track.sampleCount
-        val minSq = minClearance * minClearance
-        for (j in 0 until n step 2) {
-            val rawDiff = abs(j - ignoreIdx)
-            val circDiff = minOf(rawDiff, n - rawDiff)
-            if (circDiff <= 8) continue
-            val sp = track.samples[j].position
-            val dx = pos.x - sp.x
-            val dz = pos.z - sp.z
-            if (dx * dx + dz * dz < minSq) return false
-        }
-        return true
+        return track.worldSurface.hasPropClearance(
+            x = pos.x,
+            z = pos.z,
+            margin = marginFromEdge,
+            ignoreMainIdx = ignoreIdx,
+            totalMainSamples = track.sampleCount
+        )
     }
 
     fun buildTrackMesh(track: TrackDefinition, biome: TrackBiome = track.trackId.defaultBiome): TrackMeshBundle {
         val groundMb = MeshBuilder(128)
         val builtTerrain = TerrainHeightfieldBuilder.build(track, biome)
+        val eastShoreX = builtTerrain.eastShoreX
         val terrainChunks = builtTerrain.chunks.map {
             TrackChunk(it.centerX, it.centerZ, it.radius, GlMesh(it.vertices))
         }
@@ -762,7 +758,7 @@ object ProceduralGeometryFactory {
         val shoulderW = rw + 14.0f
         val upAxis = Vec3(0f, 1f, 0f)
 
-        val propClearance = rw + curbW + 3.2f
+        val propEdgeMargin = curbW + 3.2f
         val isArid = biome == TrackBiome.MESA || biome == TrackBiome.DESERT
         val isForest = biome == TrackBiome.HIGHLAND || biome == TrackBiome.JUNGLE
         val isNightCity = biome == TrackBiome.JAKARTA
@@ -849,7 +845,7 @@ object ProceduralGeometryFactory {
 
             // Surface-tinted outer edge lines
             val lineW = 0.16f
-            val liftEdge = Vec3(0f, 0.025f, 0f)
+            val liftEdge = Vec3(0f, 0.035f, 0f)
             chunkMb.addQuad(
                 s0.position - s0.right * rw + liftEdge,
                 s0.position - s0.right * (rw - lineW) + liftEdge,
@@ -867,10 +863,10 @@ object ProceduralGeometryFactory {
 
             // Center dashed racing line (hidden on natural dirt/snow stretches)
             if (surf.showCenterDash && i % 4 < 2) {
-                val c0L = s0.position - s0.right * 0.16f + Vec3(0f, 0.03f, 0f)
-                val c0R = s0.position + s0.right * 0.16f + Vec3(0f, 0.03f, 0f)
-                val c1L = s1.position - s1.right * 0.16f + Vec3(0f, 0.03f, 0f)
-                val c1R = s1.position + s1.right * 0.16f + Vec3(0f, 0.03f, 0f)
+                val c0L = s0.position - s0.right * 0.16f + Vec3(0f, 0.04f, 0f)
+                val c0R = s0.position + s0.right * 0.16f + Vec3(0f, 0.04f, 0f)
+                val c1L = s1.position - s1.right * 0.16f + Vec3(0f, 0.04f, 0f)
+                val c1R = s1.position + s1.right * 0.16f + Vec3(0f, 0.04f, 0f)
                 chunkMb.addQuad(c0L, c0R, c1R, c1L, surf.centerLine.r, surf.centerLine.g, surf.centerLine.b)
             }
 
@@ -884,7 +880,7 @@ object ProceduralGeometryFactory {
                     val cr = if (white) 0.96f else 0.09f
                     val cg = if (white) 0.97f else 0.10f
                     val cb = if (white) 0.98f else 0.12f
-                    val lift = Vec3(0f, 0.045f, 0f)
+                    val lift = Vec3(0f, 0.052f, 0f)
                     chunkMb.addQuad(
                         s0.position + s0.right * t0 + lift,
                         s0.position + s0.right * t1 + lift,
@@ -918,23 +914,27 @@ object ProceduralGeometryFactory {
                 chunkMb.addQuad(p0R, cr0Out, cr1Out, p1R, curbR, curbG, curbB)
             }
 
-            // Compact collision-safe embankment shoulder (skipped for flat port quays / sandbox)
-            if (!track.recipe.skipEmbankments) {
+            // Welded embankment shoulder conformed directly into the WorldSurface sculpture
+            if (!track.recipe.skipEmbankments && !s0.nearShortcutMouth && !s1.nearShortcutMouth) {
                 val sh = if ((i / 3) % 2 == 0) biome.shoulderA else biome.shoulderB
-                val skL0 = s0.position - s0.right * shoulderW - Vec3(0f, 2.8f, 0f)
-                val skL1 = s1.position - s1.right * shoulderW - Vec3(0f, 2.8f, 0f)
-                val skR0 = s0.position + s0.right * shoulderW - Vec3(0f, 2.8f, 0f)
-                val skR1 = s1.position + s1.right * shoulderW - Vec3(0f, 2.8f, 0f)
+                val sl0xz = s0.position - s0.right * shoulderW
+                val sl1xz = s1.position - s1.right * shoulderW
+                val sr0xz = s0.position + s0.right * shoulderW
+                val sr1xz = s1.position + s1.right * shoulderW
+                val skL0 = Vec3(sl0xz.x, builtTerrain.sampleHeight(sl0xz.x, sl0xz.z) - 0.14f, sl0xz.z)
+                val skL1 = Vec3(sl1xz.x, builtTerrain.sampleHeight(sl1xz.x, sl1xz.z) - 0.14f, sl1xz.z)
+                val skR0 = Vec3(sr0xz.x, builtTerrain.sampleHeight(sr0xz.x, sr0xz.z) - 0.14f, sr0xz.z)
+                val skR1 = Vec3(sr1xz.x, builtTerrain.sampleHeight(sr1xz.x, sr1xz.z) - 0.14f, sr1xz.z)
                 chunkMb.addQuad(skL0, cl0Out, cl1Out, skL1, sh.r, sh.g, sh.b)
                 chunkMb.addQuad(cr0Out, skR0, skR1, cr1Out, sh.r, sh.g, sh.b)
             }
 
             // Corner chevron warning boards on the outer edge of sharp turns
-            if (s0.curvature > 0.02f && i % 4 == 2 && i > 8 && i < n - 8) {
+            if (s0.curvature > 0.02f && i % 4 == 2 && i > 8 && i < n - 8 && !s0.nearShortcutMouth) {
                 val turnDot = s1.forward.x * s0.right.x + s1.forward.z * s0.right.z
                 val outerSide = if (turnDot >= 0f) -1f else 1f
                 val boardBase = s0.position + s0.right * (outerSide * (rw + curbW + 1.15f))
-                if (isEndurance || hasRoadClearance(boardBase, i, rw + 1.2f, track)) {
+                if (hasRoadClearance(boardBase, i, 1.4f, track)) {
                     val inward = s0.right * (-outerSide)
                     val faceNormal = (s0.forward * -0.82f + inward * 0.57f).normalized()
                     val boardRight = upAxis.cross(faceNormal).normalized()
@@ -974,8 +974,8 @@ object ProceduralGeometryFactory {
                 val side = if ((i / treeStep) % 2 == 0) 1f else -1f
                 val dist = rw + 6.2f + ((i * 17) % 7) * 1.1f
                 val pos = s0.position + s0.right * (side * dist)
-                val shoreBlocked = builtTerrain.eastShoreX != null && pos.x > builtTerrain.eastShoreX - 5f
-                if (!shoreBlocked && (isEndurance || hasRoadClearance(pos, i, propClearance, track))) {
+                val shoreBlocked = eastShoreX != null && pos.x > eastShoreX - 5f
+                if (!shoreBlocked && hasRoadClearance(pos, i, propEdgeMargin, track)) {
                     val seatedY = builtTerrain.sampleHeight(pos.x, pos.z) - 0.15f
                     val yaw = ((i * 53) % 360).toFloat()
                     if ((isArid || isTundra) && (i / treeStep) % 3 == 2) {
@@ -996,8 +996,8 @@ object ProceduralGeometryFactory {
             if (!nearStartStraight && i % rockStep == 1 % rockStep) {
                 val side = if ((i / rockStep) % 2 == 0) -1f else 1f
                 val pos = s0.position + s0.right * (side * (rw + 10.5f + ((i * 13) % 5) * 1.5f))
-                val shoreBlocked = builtTerrain.eastShoreX != null && pos.x > builtTerrain.eastShoreX - 5f
-                if (!shoreBlocked && (isEndurance || hasRoadClearance(pos, i, propClearance + 2.0f, track))) {
+                val shoreBlocked = eastShoreX != null && pos.x > eastShoreX - 5f
+                if (!shoreBlocked && hasRoadClearance(pos, i, propEdgeMargin + 2.0f, track)) {
                     val seatedY = builtTerrain.sampleHeight(pos.x, pos.z) - 0.25f
                     propAnchors.add(PropAnchor(AssetSlot.ROCK, pos.x, seatedY, pos.z, ((i * 37) % 360).toFloat(), 1.15f + ((i * 3) % 3) * 0.25f))
                 }
@@ -1008,7 +1008,7 @@ object ProceduralGeometryFactory {
                 val baseYawDeg = Math.toDegrees(kotlin.math.atan2(s0.forward.x.toDouble(), s0.forward.z.toDouble())).toFloat()
                 for (side in sides) {
                     val postPos = s0.position + s0.right * (side * (rw + curbW + 1.5f))
-                    if (isEndurance || hasRoadClearance(postPos, i, rw + 1.4f, track)) {
+                    if (hasRoadClearance(postPos, i, 1.4f, track)) {
                         val pylonYaw = if (side > 0f) baseYawDeg else baseYawDeg + 180f
                         propAnchors.add(PropAnchor(AssetSlot.PYLON, postPos.x, postPos.y, postPos.z, pylonYaw, 1.0f))
                         // Store world bulb coordinates for local dynamic streetlight pools
@@ -1023,13 +1023,13 @@ object ProceduralGeometryFactory {
             if (i == 0) {
                 val start = s0
                 val standCenter = start.position - start.right * (rw + 7.2f)
-                if (isEndurance || hasRoadClearance(standCenter, 0, rw + 2.5f, track)) {
+                if (hasRoadClearance(standCenter, 0, 2.5f, track)) {
                     val startYawDeg = Math.toDegrees(kotlin.math.atan2(start.forward.x.toDouble(), start.forward.z.toDouble())).toFloat()
                     propAnchors.add(PropAnchor(AssetSlot.GRANDSTAND, standCenter.x, standCenter.y, standCenter.z, startYawDeg, 1.0f))
                 }
 
                 val pitWallCenter = start.position + start.right * (rw + curbW + 1.4f)
-                if (isEndurance || hasRoadClearance(pitWallCenter, 0, rw + 1.0f, track)) {
+                if (hasRoadClearance(pitWallCenter, 0, 1.0f, track)) {
                     chunkMb.addOrientedBox(pitWallCenter + Vec3(0f, 0.65f, 0f), start.forward, 0.55f, 1.3f, 22f, 0.82f, 0.84f, 0.88f)
                     chunkMb.addOrientedBox(pitWallCenter + Vec3(0f, 1.36f, 0f), start.forward, 0.62f, 0.18f, 22f, biome.gantryAccent.r, biome.gantryAccent.g, biome.gantryAccent.b)
                     val garageCenter = start.position + start.right * (rw + 7.4f)
@@ -1067,6 +1067,7 @@ object ProceduralGeometryFactory {
             track = track,
             biome = biome,
             staticChunksOut = mainChunks,
+            roadChunksOut = roadChunks,
             buildingChunksOut = buildingChunks,
             terrainHeightAt = builtTerrain::sampleHeight,
             eastShoreX = builtTerrain.eastShoreX,

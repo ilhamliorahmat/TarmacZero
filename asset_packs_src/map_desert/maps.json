@@ -13,19 +13,18 @@
       "defaultSlopePct": 24,
       "biome": "desert",
       "weather": "sandstorm",
-      "oasisX": 92,
-      "oasisZ": -138,
-      "oasisRadius": 108,
+      "oasisX": 240,
+      "oasisZ": -60,
+      "oasisRadius": 124,
       "elevation": {
         "kind": "desert",
         "baseOffset": 0,
         "minElev": 0
       },
       "rawPts": [
-        [-0.24, -0.90], [0.20, -0.92], [0.50, -0.68], [0.50, -0.22],
-        [0.50, 0.28], [0.48, 0.72], [0.12, 0.92], [-0.26, 0.84],
-        [-0.50, 0.56], [-0.32, 0.22], [-0.52, -0.12], [-0.42, -0.48],
-        [-0.50, -0.72]
+        [-0.78, -0.46], [-0.20, -0.62], [0.44, -0.62], [0.96, -0.36],
+        [0.98, 0.22], [0.58, 0.60], [-0.04, 0.64], [-0.62, 0.56],
+        [-0.98, 0.22], [-0.74, -0.06], [-0.94, -0.26]
       ],
       "surfaceZones": [
         { "t0": 0.00, "t1": 0.44, "surface": "desert_highway" },
@@ -33,9 +32,9 @@
         { "t0": 0.56, "t1": 1.00, "surface": "desert_highway" }
       ],
       "shortcuts": [
-        { "tA": 0.02, "tB": 0.13, "surface": "golden_sand", "label": "DUNE SAND CUT" },
-        { "tA": 0.56, "tB": 0.68, "surface": "golden_sand", "label": "OASIS BYPASS" },
-        { "tA": 0.88, "tB": 0.98, "surface": "golden_sand", "label": "RIDGE CUT" }
+        { "tA": 0.02, "tB": 0.14, "surface": "golden_sand", "label": "DUNE SAND CUT" },
+        { "tA": 0.40, "tB": 0.52, "surface": "golden_sand", "label": "OASIS BYPASS" },
+        { "tA": 0.72, "tB": 0.84, "surface": "golden_sand", "label": "RIDGE CUT" }
       ],
       "jump": {
         "launchStartT": 0.195,
@@ -54,7 +53,7 @@
         "style": "aqueduct_stone"
       },
       "props": [
-        { "type": "oasis_basin", "count": 1, "worldX": 92, "worldZ": -138, "label": "Oasis" },
+        { "type": "oasis_basin", "count": 1, "worldX": 240, "worldZ": -60, "label": "Oasis" },
         { "type": "palms", "count": 56, "minOffset": 28, "maxOffset": 120 },
         { "type": "sandstone_ruins", "count": 28, "minOffset": 34, "maxOffset": 140 },
         { "type": "marker_posts", "count": 64, "minOffset": 10, "maxOffset": 16 }
