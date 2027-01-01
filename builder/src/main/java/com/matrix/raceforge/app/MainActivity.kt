@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +48,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.matrix.raceforge.app.render.MrfViewportRenderer
 import com.matrix.raceforge.app.state.BuilderViewModel
 import com.matrix.raceforge.app.state.StudioTab
+import com.matrix.raceforge.app.ui.GpuPipelineDrawerCard
+import com.matrix.raceforge.app.ui.GpuTelemetryPill
 import com.matrix.raceforge.app.ui.StudioActivePanel
 import com.matrix.raceforge.app.ui.StudioChip
 import com.matrix.raceforge.app.ui.theme.AmberGold
@@ -61,6 +62,7 @@ import com.matrix.raceforge.app.ui.theme.SlateMuted
 import com.matrix.raceforge.app.ui.theme.TarmacBorder
 import com.matrix.raceforge.app.ui.theme.TarmacDeep
 import com.matrix.raceforge.app.ui.theme.TarmacSurface
+import com.matrix.raceforge.core.gpu.GpuShadingMode
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BuilderViewModel by viewModels()
@@ -101,7 +103,14 @@ private fun MatrixRaceforgeApp(
     onGlCreated: (GLSurfaceView) -> Unit
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val renderer = remember { MrfViewportRenderer(vm.viewportStateRef) }
+    val renderer = remember {
+        MrfViewportRenderer(
+            stateRef = vm.viewportStateRef,
+            bakeRequestRef = vm.bakeRequestRef,
+            onTextureBaked = { alb, nrm, res, ms -> vm.onGpuTextureBaked(alb, nrm, res, ms) },
+            onTelemetry = { sample -> vm.onGpuTelemetry(sample) }
+        )
+    }
 
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importModelUri(uri)
@@ -155,9 +164,9 @@ private fun MatrixRaceforgeApp(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioChip("Wire", state.wireframe, { vm.toggleWireframe() }, "vp_wire_btn")
-                StudioChip("Grid", state.showGrid, { vm.toggleGrid() }, "vp_grid_btn")
-                StudioChip("Sock", state.showSockets, { vm.toggleSockets() }, "vp_sock_btn")
+                StudioChip("GPU", state.gpuDrawerExpanded, { vm.toggleGpuDrawer() }, "vp_gpu_drawer_btn")
+                StudioChip("Grid", state.gpuConfig.showGrid, { vm.toggleGrid() }, "vp_grid_btn")
+                StudioChip("Sock", state.gpuConfig.showSockets, { vm.toggleSockets() }, "vp_sock_btn")
             }
         }
 
@@ -203,7 +212,7 @@ private fun MatrixRaceforgeApp(
             )
         }
 
-        // Tab strip
+        // Studio module tab strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -224,48 +233,79 @@ private fun MatrixRaceforgeApp(
         BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
             val isWide = maxWidth >= 680.dp
             val viewportContent: @Composable (Modifier) -> Unit = { mod ->
-                Box(
-                    modifier = mod
-                        .border(1.dp, TarmacBorder, RoundedCornerShape(8.dp))
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                renderer.yawDeg -= pan.x * 0.35f
-                                renderer.pitchDeg = (renderer.pitchDeg + pan.y * 0.25f).coerceIn(6f, 82f)
-                                renderer.zoomScale = (renderer.zoomScale / zoom.coerceIn(0.6f, 1.8f)).coerceIn(0.25f, 3.5f)
-                            }
-                        }
-                ) {
-                    if (supportsGles3) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                GLSurfaceView(ctx).apply {
-                                    setEGLContextClientVersion(3)
-                                    preserveEGLContextOnPause = true
-                                    setRenderer(renderer)
-                                    renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-                                    onGlCreated(this)
+                Column(mod, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .border(1.dp, TarmacBorder, RoundedCornerShape(8.dp))
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    renderer.yawDeg -= pan.x * 0.35f
+                                    renderer.pitchDeg = (renderer.pitchDeg + pan.y * 0.25f).coerceIn(6f, 82f)
+                                    renderer.zoomScale = (renderer.zoomScale / zoom.coerceIn(0.6f, 1.8f)).coerceIn(0.25f, 3.5f)
                                 }
                             }
-                        )
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
-                                Text(stringResource(R.string.gles_required_title), style = MaterialTheme.typography.titleMedium, color = FlameOrange)
-                                Text(stringResource(R.string.gles_required_body), style = MaterialTheme.typography.bodyMedium, color = AsphaltWhite)
+                    ) {
+                        if (supportsGles3) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    GLSurfaceView(ctx).apply {
+                                        setEGLContextClientVersion(3)
+                                        preserveEGLContextOnPause = true
+                                        setRenderer(renderer)
+                                        renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                                        onGlCreated(this)
+                                    }
+                                }
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
+                                    Text(stringResource(R.string.gles_required_title), style = MaterialTheme.typography.titleMedium, color = FlameOrange)
+                                    Text(stringResource(R.string.gles_required_body), style = MaterialTheme.typography.bodyMedium, color = AsphaltWhite)
+                                }
                             }
                         }
+
+                        if (state.gpuConfig.showTelemetry && supportsGles3) {
+                            GpuTelemetryPill(
+                                telemetry = state.gpuTelemetry,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                            )
+                        }
+
+                        Text(
+                            text = "Drag to orbit  Pinch to zoom",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMuted,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                                .background(TarmacDeep.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
                     }
-                    Text(
-                        text = "Drag to orbit  Pinch to zoom",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SlateMuted,
+
+                    // Live GPU Shading Mode strip
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                            .background(TarmacDeep.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GpuShadingMode.entries.forEach { mode ->
+                            StudioChip(
+                                label = mode.label,
+                                selected = state.gpuConfig.shadingMode == mode,
+                                onClick = { vm.setShadingMode(mode) },
+                                testTag = "gpu_mode_${mode.name.lowercase()}"
+                            )
+                        }
+                    }
                 }
             }
 
@@ -274,6 +314,9 @@ private fun MatrixRaceforgeApp(
                     modifier = mod.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    AnimatedVisibility(visible = state.gpuDrawerExpanded) {
+                        GpuPipelineDrawerCard(state = state, vm = vm)
+                    }
                     StudioActivePanel(
                         state = state,
                         vm = vm,
@@ -293,7 +336,7 @@ private fun MatrixRaceforgeApp(
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    viewportContent(Modifier.fillMaxWidth().height(250.dp))
+                    viewportContent(Modifier.fillMaxWidth().height(300.dp))
                     inspectorContent(Modifier.fillMaxWidth().weight(1f))
                 }
             }

@@ -3,103 +3,248 @@ package com.matrix.raceforge.app.render
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import com.matrix.raceforge.core.gpu.GpuCapabilities
+import com.matrix.raceforge.core.gpu.GpuCapabilityProbe
+import com.matrix.raceforge.core.gpu.GpuComputeKernels
+import com.matrix.raceforge.core.gpu.GpuConfigMath
+import com.matrix.raceforge.core.gpu.GpuFrameUniformBuffer
+import com.matrix.raceforge.core.gpu.GpuHdrPostPass
+import com.matrix.raceforge.core.gpu.GpuInstancedBatch
+import com.matrix.raceforge.core.gpu.GpuPipelineConfig
+import com.matrix.raceforge.core.gpu.GpuResidentMesh
+import com.matrix.raceforge.core.gpu.GpuShaderLibrary
+import com.matrix.raceforge.core.gpu.GpuShadowPass
+import com.matrix.raceforge.core.gpu.GpuShadingMode
+import com.matrix.raceforge.core.gpu.GpuTelemetry
+import com.matrix.raceforge.core.gpu.GpuTexture2D
+import com.matrix.raceforge.core.gpu.GpuTextureBaker
 import com.matrix.raceforge.core.model.MrfAsset
 import com.matrix.raceforge.core.model.MrfAssetKind
 import com.matrix.raceforge.core.model.MrfSocketKind
+import com.matrix.raceforge.core.model.MrfTexture
+import com.matrix.raceforge.core.model.SURFACE_FLAG_OFFROAD
+import com.matrix.raceforge.core.world.CpuTexturePreset
+import com.matrix.raceforge.core.world.MrfBuilders
+import com.matrix.raceforge.core.world.PropArchetype
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.nio.IntBuffer
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.random.Random
 
 data class ViewportState(
     val asset: MrfAsset? = null,
     val revision: Int = 0,
-    val wireframe: Boolean = false,
-    val showGrid: Boolean = true,
-    val showSockets: Boolean = true
+    val gpuConfig: GpuPipelineConfig = GpuPipelineConfig()
+)
+
+data class PendingGpuBakeRequest(
+    val preset: CpuTexturePreset,
+    val resolution: Int,
+    val id: Long = System.nanoTime()
 )
 
 /**
- * Interactive OpenGL ES 3.0 viewport for Matrix Raceforge.
- * Renders .mrf meshes, ground grid, wireframe overlay, and socket anchors in one coordinate frame.
+ * High-performance OpenGL ES 3.0 / 3.1 viewport for Matrix Raceforge powered by :engine-core.
+ * Renders resident VAO/VBO/IBO meshes with Cook-Torrance GGX PBR, tangent-space normal maps,
+ * 1K/2K PCF shadow mapping, hardware-instanced scatter props, HDR MSAA + bloom + ACES composite,
+ * GLES 3.1 heightfield compute dispatches, and offscreen GPU PBR texture baking.
  */
 class MrfViewportRenderer(
-    private val stateRef: AtomicReference<ViewportState>
+    private val stateRef: AtomicReference<ViewportState>,
+    private val bakeRequestRef: AtomicReference<PendingGpuBakeRequest?> = AtomicReference(null),
+    private val onTextureBaked: (MrfTexture, MrfTexture, Int, Float) -> Unit = { _, _, _, _ -> },
+    private val onTelemetry: (GpuTelemetry) -> Unit = {}
 ) : GLSurfaceView.Renderer {
 
     @Volatile var yawDeg: Float = 38f
     @Volatile var pitchDeg: Float = 26f
     @Volatile var zoomScale: Float = 1.0f
 
-    private var program = 0
-    private var lineProgram = 0
-    private var uMvp = 0
-    private var uModel = 0
-    private var uLightDir = 0
-    private var uAlpha = 0
-    private var uLineMvp = 0
+    private var capabilities = GpuCapabilities()
+    private val frameUbo = GpuFrameUniformBuffer()
+    private val shadowPass = GpuShadowPass()
+    private val hdrPost = GpuHdrPostPass()
+    private val computeKernels = GpuComputeKernels()
+    private val texBaker = GpuTextureBaker()
+
+    private var shadowProg = 0
+    private var uShadLightVp = 0
+    private var uShadModel = 0
+    private var uShadInstanced = 0
+
+    private var pbrProg = 0
+    private var uPbrModel = 0
+    private var uPbrInstanced = 0
+    private var uPbrAlbedo = 0
+    private var uPbrNormal = 0
+    private var uPbrShadow = 0
+    private var uPbrUseTex = 0
+    private var uPbrMode = 0
+    private var uPbrRough = 0
+    private var uPbrMetal = 0
+    private var uPbrEmissive = 0
+    private var uPbrTint = 0
+    private var uPbrUvScale = 0
+
+    private var skyProg = 0
+    private var uSkyTop = 0
+    private var uSkyHorizon = 0
+    private var uSkyBottom = 0
+
+    private var lineProg = 0
+    private var uLineVp = 0
     private var uLineColor = 0
+
+    private var dummyVao = 0
+    private var fallbackWhiteTex: GpuTexture2D? = null
+    private var fallbackNormalTex: GpuTexture2D? = null
+    private var fallbackDepthTexId = 0
+
+    private var assetMeshes = mutableListOf<GpuResidentMesh>()
+    private var assetTextures = mutableListOf<GpuTexture2D>()
+    private var scatterBatch: GpuInstancedBatch? = null
+    private var lastScatterCount = -1
+    private var lastUploadedRev = -1
+    private var lastActiveAsset: MrfAsset? = null
+    private var lastComputeMs = 0f
+
+    private var gridVao = 0
+    private var gridVbo = 0
+    private var gridVertCount = 0
+
+    private var socketVao = 0
+    private var socketVbo = 0
+    private var socketVertCount = 0
 
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
-    private val mvpMatrix = FloatArray(16)
 
-    private var lastUploadedRev = -1
-    private val gpuMeshes = mutableListOf<GpuMesh>()
-    private var gridBuf: FloatBuffer? = null
-    private var gridVertCount = 0
-    private var socketBuf: FloatBuffer? = null
-    private var socketVertCount = 0
+    private var surfaceW = 640
+    private var surfaceH = 360
     private var camTargetY = 0.8f
     private var baseDistance = 8f
-    private var viewportAspect = 1.6f
+    private var sceneRadius = 10f
 
-    private class GpuMesh(
-        val vbo: FloatBuffer,
-        val ibo: IntBuffer,
-        val indexCount: Int
-    )
+    private var lastFrameNanos = 0L
+    private var fpsAccumSec = 0f
+    private var fpsFrames = 0
+    private var totalTimeSec = 0f
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES30.glClearColor(0.055f, 0.075f, 0.094f, 1.0f) // TarmacDeep #0E1318
+        capabilities = GpuCapabilityProbe.probe()
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        program = linkProgram(MESH_VS, MESH_FS)
-        uMvp = GLES30.glGetUniformLocation(program, "uMvp")
-        uModel = GLES30.glGetUniformLocation(program, "uModel")
-        uLightDir = GLES30.glGetUniformLocation(program, "uLightDir")
-        uAlpha = GLES30.glGetUniformLocation(program, "uAlpha")
+        frameUbo.init(bindingPoint = 0)
+        hdrPost.initPrograms()
+        computeKernels.init(capabilities)
+        texBaker.init()
 
-        lineProgram = linkProgram(LINE_VS, LINE_FS)
-        uLineMvp = GLES30.glGetUniformLocation(lineProgram, "uMvp")
-        uLineColor = GLES30.glGetUniformLocation(lineProgram, "uColor")
+        shadowProg = GpuShaderLibrary.linkProgram(GpuShaderLibrary.SHADOW_VS, GpuShaderLibrary.SHADOW_FS)
+        uShadLightVp = GLES30.glGetUniformLocation(shadowProg, "uLightVP")
+        uShadModel = GLES30.glGetUniformLocation(shadowProg, "uModel")
+        uShadInstanced = GLES30.glGetUniformLocation(shadowProg, "uInstanced")
 
-        buildGrid(halfSize = 14f, step = 1f)
+        pbrProg = GpuShaderLibrary.linkProgram(GpuShaderLibrary.PBR_VS, GpuShaderLibrary.PBR_FS)
+        frameUbo.attachToProgram(pbrProg, "FrameBlock", 0)
+        uPbrModel = GLES30.glGetUniformLocation(pbrProg, "uModel")
+        uPbrInstanced = GLES30.glGetUniformLocation(pbrProg, "uInstanced")
+        uPbrAlbedo = GLES30.glGetUniformLocation(pbrProg, "uAlbedoTex")
+        uPbrNormal = GLES30.glGetUniformLocation(pbrProg, "uNormalTex")
+        uPbrShadow = GLES30.glGetUniformLocation(pbrProg, "uShadowTex")
+        uPbrUseTex = GLES30.glGetUniformLocation(pbrProg, "uUseTextures")
+        uPbrMode = GLES30.glGetUniformLocation(pbrProg, "uShadingMode")
+        uPbrRough = GLES30.glGetUniformLocation(pbrProg, "uRoughness")
+        uPbrMetal = GLES30.glGetUniformLocation(pbrProg, "uMetallic")
+        uPbrEmissive = GLES30.glGetUniformLocation(pbrProg, "uEmissive")
+        uPbrTint = GLES30.glGetUniformLocation(pbrProg, "uTint")
+        uPbrUvScale = GLES30.glGetUniformLocation(pbrProg, "uUvScale")
+
+        skyProg = GpuShaderLibrary.linkProgram(GpuShaderLibrary.SKY_VS, GpuShaderLibrary.SKY_FS)
+        uSkyTop = GLES30.glGetUniformLocation(skyProg, "uTopColor")
+        uSkyHorizon = GLES30.glGetUniformLocation(skyProg, "uHorizonColor")
+        uSkyBottom = GLES30.glGetUniformLocation(skyProg, "uBottomColor")
+
+        lineProg = GpuShaderLibrary.linkProgram(GpuShaderLibrary.LINE_VS, GpuShaderLibrary.LINE_FS)
+        uLineVp = GLES30.glGetUniformLocation(lineProg, "uVP")
+        uLineColor = GLES30.glGetUniformLocation(lineProg, "uColor")
+
+        val vaoIds = IntArray(1)
+        GLES30.glGenVertexArrays(1, vaoIds, 0)
+        dummyVao = vaoIds[0]
+
+        fallbackWhiteTex = GpuTexture2D.createSolid(255, 255, 255, 255)
+        fallbackNormalTex = GpuTexture2D.createSolid(128, 128, 255, 255)
+        fallbackDepthTexId = createFallbackDepthTex()
+
+        assetMeshes.clear()
+        assetTextures.clear()
+        scatterBatch = null
+        gridVao = 0; gridVbo = 0; gridVertCount = 0
+        socketVao = 0; socketVbo = 0; socketVertCount = 0
+        buildGridBuffer(halfSize = 14f, step = 1f)
         lastUploadedRev = -1
+        lastScatterCount = -1
+        lastFrameNanos = 0L
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        GLES30.glViewport(0, 0, max(1, width), max(1, height))
-        viewportAspect = max(1, width).toFloat() / max(1, height).toFloat()
-        Matrix.perspectiveM(projMatrix, 0, 46f, viewportAspect, 0.1f, 1200f)
+        surfaceW = max(64, width)
+        surfaceH = max(64, height)
+        val aspect = surfaceW.toFloat() / surfaceH.toFloat()
+        Matrix.perspectiveM(projMatrix, 0, 46f, aspect, 0.15f, 1200f)
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-        val state = stateRef.get()
-        if (state.revision != lastUploadedRev) {
-            uploadAsset(state.asset)
-            lastUploadedRev = state.revision
+        val now = System.nanoTime()
+        val dt = if (lastFrameNanos == 0L) 1f / 60f else ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+        lastFrameNanos = now
+        totalTimeSec += dt
+
+        // Handle any pending offscreen GPU PBR texture bake request on the GL thread
+        bakeRequestRef.getAndSet(null)?.let { req ->
+            val safeRes = GpuConfigMath.clampBakeResolution(req.resolution, capabilities.maxTextureSize)
+            val t0 = System.nanoTime()
+            val (alb, nrm) = texBaker.bakePresetPair(req.preset, safeRes)
+            val ms = (System.nanoTime() - t0) / 1_000_000f
+            onTextureBaked(alb, nrm, safeRes, ms)
         }
+
+        val state = stateRef.get()
+        val cfg = state.gpuConfig
+        val asset = state.asset
+
+        if (state.revision != lastUploadedRev || asset !== lastActiveAsset) {
+            uploadAsset(asset, cfg)
+            lastUploadedRev = state.revision
+            lastActiveAsset = asset
+            lastScatterCount = -1
+        }
+
+        if (asset != null && asset.kind == MrfAssetKind.WORLD_MAP && cfg.scatterInstances != lastScatterCount) {
+            rebuildScatterBatch(asset, cfg.scatterInstances)
+            lastScatterCount = cfg.scatterInstances
+        } else if (asset == null || asset.kind != MrfAssetKind.WORLD_MAP) {
+            if (scatterBatch != null) {
+                scatterBatch?.release()
+                scatterBatch = null
+                lastScatterCount = 0
+            }
+        }
+
+        val (renderW, renderH) = GpuConfigMath.computeScaledSize(surfaceW, surfaceH, cfg.renderScale)
+        hdrPost.ensureTargets(renderW, renderH, cfg.msaa.samples, capabilities)
+
+        val shadowRes = GpuConfigMath.resolveShadowResolution(cfg.shadowQuality.resolution, capabilities.maxTextureSize)
+        if (shadowRes > 0) shadowPass.ensureSize(shadowRes)
 
         val dist = (baseDistance * zoomScale).coerceIn(1.8f, 480f)
         val yawRad = Math.toRadians(yawDeg.toDouble())
@@ -111,88 +256,223 @@ class MrfViewportRenderer(
         Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, 0f, camTargetY, 0f, 0f, 1f, 0f)
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
-        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
-        if (state.showGrid && gridBuf != null) {
-            drawLines(gridBuf!!, gridVertCount, 0.18f, 0.23f, 0.28f, 0.85f)
+        val lightX = 0.44f
+        val lightY = 0.81f
+        val lightZ = 0.38f
+
+        var drawCalls = 0
+        var triangles = 0
+        val instanceCount = scatterBatch?.instanceCount ?: 0
+
+        // Pass 1: Depth shadow map
+        if (shadowRes > 0 && (assetMeshes.isNotEmpty() || scatterBatch != null)) {
+            shadowPass.updateLightMatrix(0f, camTargetY, 0f, lightX, lightY, lightZ, sceneRadius)
+            shadowPass.beginPass()
+            GLES30.glUseProgram(shadowProg)
+            GLES30.glUniformMatrix4fv(uShadLightVp, 1, false, shadowPass.lightVpMatrix, 0)
+            GLES30.glUniformMatrix4fv(uShadModel, 1, false, modelMatrix, 0)
+            GLES30.glUniform1i(uShadInstanced, 0)
+            for (gm in assetMeshes) {
+                gm.draw()
+                drawCalls++
+            }
+            scatterBatch?.let { batch ->
+                GLES30.glUniform1i(uShadInstanced, 1)
+                batch.drawInstanced()
+                drawCalls++
+            }
+            shadowPass.endPass()
         }
 
-        if (gpuMeshes.isNotEmpty()) {
-            GLES30.glUseProgram(program)
-            GLES30.glUniformMatrix4fv(uMvp, 1, false, mvpMatrix, 0)
-            GLES30.glUniformMatrix4fv(uModel, 1, false, modelMatrix, 0)
-            GLES30.glUniform3f(uLightDir, 0.45f, 0.82f, 0.35f)
-            GLES30.glUniform1f(uAlpha, 1.0f)
+        // Upload shared per-frame std140 UBO
+        frameUbo.upload(
+            vp = vpMatrix,
+            lightVp = shadowPass.lightVpMatrix,
+            camX = camX, camY = camY, camZ = camZ,
+            lightX = lightX, lightY = lightY, lightZ = lightZ,
+            sunR = 1.0f, sunG = 0.94f, sunB = 0.84f,
+            skyR = 0.24f, skyG = 0.34f, skyB = 0.48f,
+            groundR = 0.14f, groundG = 0.13f, groundB = 0.12f,
+            shadowEnabled = shadowRes > 0,
+            shadowRes = shadowRes,
+            shadowBias = 0.0045f,
+            timeSec = totalTimeSec
+        )
 
-            for (gm in gpuMeshes) {
-                gm.vbo.position(0)
-                GLES30.glEnableVertexAttribArray(0)
-                GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 36, gm.vbo)
-                gm.vbo.position(3)
-                GLES30.glEnableVertexAttribArray(1)
-                GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 36, gm.vbo)
-                gm.vbo.position(6)
-                GLES30.glEnableVertexAttribArray(2)
-                GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, 36, gm.vbo)
-                gm.ibo.position(0)
-                GLES30.glDrawElements(GLES30.GL_TRIANGLES, gm.indexCount, GLES30.GL_UNSIGNED_INT, gm.ibo)
-                if (state.wireframe) {
-                    GLES30.glDrawElements(GLES30.GL_LINE_STRIP, gm.indexCount, GLES30.GL_UNSIGNED_INT, gm.ibo)
+        // Pass 2: HDR Scene pass (Sky + Grid + PBR meshes + Instanced Scatter + Wire + Sockets)
+        hdrPost.beginScene()
+
+        // Studio sky gradient (no depth write)
+        GLES30.glDepthMask(false)
+        GLES30.glUseProgram(skyProg)
+        GLES30.glUniform3f(uSkyTop, 0.045f, 0.068f, 0.095f)
+        GLES30.glUniform3f(uSkyHorizon, 0.115f, 0.148f, 0.185f)
+        GLES30.glUniform3f(uSkyBottom, 0.032f, 0.038f, 0.046f)
+        GLES30.glBindVertexArray(dummyVao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glBindVertexArray(0)
+        GLES30.glDepthMask(true)
+        drawCalls++
+
+        if (cfg.showGrid && gridVao != 0 && gridVertCount > 0) {
+            drawVaoLines(gridVao, gridVertCount, 0.22f, 0.28f, 0.35f, 0.72f)
+            drawCalls++
+        }
+
+        if (assetMeshes.isNotEmpty() || scatterBatch != null) {
+            GLES30.glUseProgram(pbrProg)
+            GLES30.glUniformMatrix4fv(uPbrModel, 1, false, modelMatrix, 0)
+            GLES30.glUniform1i(uPbrAlbedo, 0)
+            GLES30.glUniform1i(uPbrNormal, 1)
+            GLES30.glUniform1i(uPbrShadow, 2)
+            GLES30.glUniform1i(uPbrMode, cfg.shadingMode.index)
+            GLES30.glUniform2f(uPbrUvScale, 1f, 1f)
+            GLES30.glUniform3f(uPbrTint, 1f, 1f, 1f)
+
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, if (shadowRes > 0) shadowPass.depthTexId else fallbackDepthTexId)
+
+            val materials = asset?.materials.orEmpty()
+            GLES30.glUniform1i(uPbrInstanced, 0)
+            for (gm in assetMeshes) {
+                val mat = materials.getOrNull(gm.materialIndex)
+                val albTex = mat?.albedoTextureIndex?.let { assetTextures.getOrNull(it) }
+                val nrmTex = mat?.normalTextureIndex?.let { assetTextures.getOrNull(it) }
+                if (albTex != null) {
+                    albTex.bind(0)
+                    (nrmTex ?: fallbackNormalTex)?.bind(1)
+                    GLES30.glUniform1i(uPbrUseTex, 1)
+                } else {
+                    fallbackWhiteTex?.bind(0)
+                    fallbackNormalTex?.bind(1)
+                    GLES30.glUniform1i(uPbrUseTex, 0)
                 }
-                GLES30.glDisableVertexAttribArray(0)
-                GLES30.glDisableVertexAttribArray(1)
-                GLES30.glDisableVertexAttribArray(2)
+                GLES30.glUniform1f(uPbrRough, mat?.roughness ?: 0.58f)
+                GLES30.glUniform1f(uPbrMetal, mat?.metallic ?: if (asset?.kind == MrfAssetKind.VEHICLE) 0.42f else 0.05f)
+                GLES30.glUniform1f(uPbrEmissive, mat?.emissiveStrength ?: 0f)
+                gm.draw()
+                drawCalls++
+                triangles += gm.triangleCount
+            }
+
+            // Hardware instanced scatter batch (single draw call for up to 500 props!)
+            scatterBatch?.let { batch ->
+                fallbackWhiteTex?.bind(0)
+                fallbackNormalTex?.bind(1)
+                GLES30.glUniform1i(uPbrUseTex, 0)
+                GLES30.glUniform1i(uPbrInstanced, 1)
+                GLES30.glUniform1f(uPbrRough, 0.78f)
+                GLES30.glUniform1f(uPbrMetal, 0.02f)
+                GLES30.glUniform1f(uPbrEmissive, 0f)
+                batch.drawInstanced()
+                drawCalls++
+                triangles += batch.totalTriangles
             }
         }
 
-        if (state.showSockets && socketBuf != null && socketVertCount > 0) {
+        // Clean edge-list wireframe overlay when Wire shading mode is active
+        if (cfg.shadingMode == GpuShadingMode.WIRE_OVERLAY && assetMeshes.isNotEmpty()) {
+            GLES30.glUseProgram(lineProg)
+            GLES30.glUniformMatrix4fv(uLineVp, 1, false, vpMatrix, 0)
+            GLES30.glUniform4f(uLineColor, 1.0f, 0.48f, 0.14f, 0.85f)
+            GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+            for (gm in assetMeshes) {
+                gm.drawWireOverlay()
+                drawCalls++
+            }
+            GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+        }
+
+        if (cfg.showSockets && socketVao != 0 && socketVertCount > 0) {
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-            drawLines(socketBuf!!, socketVertCount, 1.0f, 0.42f, 0.10f, 1.0f)
+            drawVaoLines(socketVao, socketVertCount, 1.0f, 0.42f, 0.10f, 1.0f)
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+            drawCalls++
+        }
+
+        // Pass 3: Bloom + ACES Filmic composite (skip tone mapping on diagnostic views)
+        val useToneMap = cfg.shadingMode == GpuShadingMode.PBR || cfg.shadingMode == GpuShadingMode.WIRE_OVERLAY
+        hdrPost.finishAndComposite(
+            screenW = surfaceW,
+            screenH = surfaceH,
+            bloomEnabled = cfg.bloomEnabled && useToneMap,
+            toneMapEnabled = useToneMap,
+            exposure = 1.08f
+        )
+
+        // Rolling GPU telemetry update (~2.5 Hz)
+        fpsAccumSec += dt
+        fpsFrames++
+        if (fpsAccumSec >= 0.40f) {
+            val fps = (fpsFrames / fpsAccumSec).toInt().coerceAtLeast(1)
+            val ms = (fpsAccumSec / fpsFrames) * 1000f
+            fpsAccumSec = 0f
+            fpsFrames = 0
+            val meshVram = assetMeshes.sumOf { it.vramBytes }
+            val texVram = assetTextures.sumOf { it.vramBytes }
+            val scatterVram = scatterBatch?.instanceVramBytes ?: 0L
+            val shadowVram = if (shadowRes > 0) shadowRes.toLong() * shadowRes.toLong() * 4L else 0L
+            onTelemetry(
+                GpuTelemetry(
+                    fps = fps,
+                    frameTimeMs = ms,
+                    drawCalls = drawCalls,
+                    triangles = triangles,
+                    instances = instanceCount,
+                    vramBytes = meshVram + texVram + scatterVram + shadowVram,
+                    shadowRes = shadowRes,
+                    activeMsaa = hdrPost.activeMsaa,
+                    computeActive = cfg.preferCompute && computeKernels.isReady && asset?.heightfield != null,
+                    computeDispatchMs = lastComputeMs,
+                    renderWidthPx = renderW,
+                    renderHeightPx = renderH,
+                    capabilities = capabilities
+                )
+            )
         }
     }
 
-    private fun uploadAsset(asset: MrfAsset?) {
-        gpuMeshes.clear()
-        socketBuf = null
-        socketVertCount = 0
+    private fun uploadAsset(asset: MrfAsset?, cfg: GpuPipelineConfig) {
+        assetMeshes.forEach { it.release() }
+        assetMeshes.clear()
+        assetTextures.forEach { it.release() }
+        assetTextures.clear()
+        releaseLineBuffer(socketVao, socketVbo)
+        socketVao = 0; socketVbo = 0; socketVertCount = 0
+        lastComputeMs = 0f
+
         if (asset == null || asset.meshes.isEmpty()) {
             camTargetY = 0.8f
             baseDistance = 8f
-            buildGrid(10f, 1f)
+            sceneRadius = 10f
+            buildGridBuffer(10f, 1f)
             return
         }
 
-        for (mesh in asset.meshes) {
-            val vCount = mesh.vertexCount
-            if (vCount == 0 || mesh.indices.isEmpty()) continue
-            val interleaved = FloatArray(vCount * 9)
-            for (i in 0 until vCount) {
-                val o = i * 9
-                interleaved[o] = mesh.positions[i * 3]
-                interleaved[o + 1] = mesh.positions[i * 3 + 1]
-                interleaved[o + 2] = mesh.positions[i * 3 + 2]
-                interleaved[o + 3] = mesh.normals[i * 3]
-                interleaved[o + 4] = mesh.normals[i * 3 + 1]
-                interleaved[o + 5] = mesh.normals[i * 3 + 2]
-                interleaved[o + 6] = mesh.colors[i * 3]
-                interleaved[o + 7] = mesh.colors[i * 3 + 1]
-                interleaved[o + 8] = mesh.colors[i * 3 + 2]
+        // Optional GLES 3.1 Compute Shader normal recomputation over heightfield
+        val hf = asset.heightfield
+        if (hf != null && cfg.preferCompute && computeKernels.isReady) {
+            computeKernels.computeHeightfieldNormals(hf)?.let { (_, ms) ->
+                lastComputeMs = ms
             }
-            val vb = ByteBuffer.allocateDirect(interleaved.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-            vb.put(interleaved).position(0)
-            val ib = ByteBuffer.allocateDirect(mesh.indices.size * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
-            ib.put(mesh.indices).position(0)
-            gpuMeshes.add(GpuMesh(vb, ib, mesh.indices.size))
+        }
+
+        for (tex in asset.textures) {
+            GpuTexture2D.upload(tex)?.let { assetTextures.add(it) }
+        }
+        for (mesh in asset.meshes) {
+            GpuResidentMesh.upload(mesh)?.let { assetMeshes.add(it) }
         }
 
         val b = asset.combinedBounds
         val extent = max(b.sizeX, max(b.sizeY, b.sizeZ)).coerceAtLeast(1.5f)
         camTargetY = b.centerY.coerceAtLeast(0.3f)
-        baseDistance = if (asset.kind == MrfAssetKind.WORLD_MAP) extent * 0.95f else extent * 1.9f
-        val gridHalf = if (asset.kind == MrfAssetKind.WORLD_MAP) extent * 0.6f else max(6f, extent * 1.6f)
+        sceneRadius = (extent * 0.55f).coerceIn(4f, 220f)
+        baseDistance = if (asset.kind == MrfAssetKind.WORLD_MAP) extent * 0.92f else extent * 1.9f
+        val gridHalf = if (asset.kind == MrfAssetKind.WORLD_MAP) extent * 0.58f else max(6f, extent * 1.6f)
         val gridStep = if (asset.kind == MrfAssetKind.WORLD_MAP) 20f else 1f
-        buildGrid(gridHalf, gridStep)
+        buildGridBuffer(gridHalf, gridStep)
 
         if (asset.sockets.isNotEmpty()) {
             val cross = if (asset.kind == MrfAssetKind.WORLD_MAP) 3.5f else 0.35f
@@ -208,14 +488,54 @@ class MrfViewportRenderer(
                 lines[p++] = x; lines[p++] = y; lines[p++] = z
                 lines[p++] = x; lines[p++] = y + h; lines[p++] = z
             }
-            socketBuf = ByteBuffer.allocateDirect(lines.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-                put(lines).position(0)
-            }
+            val (v, bId) = uploadLineBuffer(lines)
+            socketVao = v
+            socketVbo = bId
             socketVertCount = lines.size / 3
         }
     }
 
-    private fun buildGrid(halfSize: Float, step: Float) {
+    private fun rebuildScatterBatch(worldAsset: MrfAsset, targetCount: Int) {
+        scatterBatch?.release()
+        scatterBatch = null
+        val hf = worldAsset.heightfield ?: return
+        val count = targetCount.coerceIn(0, 500)
+        if (count <= 0) return
+
+        val pineMesh = MrfBuilders.buildProp(
+            id = "inst_pine",
+            name = "Scatter Pine",
+            archetype = PropArchetype.PINE_TREE,
+            scale = 1.0f
+        ).meshes.firstOrNull() ?: return
+
+        val rng = Random(worldAsset.id.hashCode() xor 0x5A3C9)
+        val spanX = (hf.cols - 1) * hf.cellSize
+        val spanZ = (hf.rows - 1) * hf.cellSize
+        val margin = 8f
+        val packed = ArrayList<Float>(count * GpuInstancedBatch.FLOATS_PER_INSTANCE)
+        var attempts = 0
+        var placed = 0
+        while (placed < count && attempts < count * 12) {
+            attempts++
+            val x = hf.originX + margin + rng.nextFloat() * (spanX - margin * 2f).coerceAtLeast(10f)
+            val z = hf.originZ + margin + rng.nextFloat() * (spanZ - margin * 2f).coerceAtLeast(10f)
+            if (hf.surfaceFlagAt(x, z) != SURFACE_FLAG_OFFROAD) continue
+            val y = hf.heightAt(x, z)
+            val scale = 0.72f + rng.nextFloat() * 0.85f
+            val yaw = rng.nextFloat() * (Math.PI.toFloat() * 2f)
+            val shade = 0.78f + rng.nextFloat() * 0.36f
+            packed.add(x); packed.add(y); packed.add(z); packed.add(scale)
+            packed.add(yaw); packed.add(shade * 0.96f); packed.add(shade * 1.04f); packed.add(shade * 0.92f)
+            placed++
+        }
+        if (placed > 0) {
+            scatterBatch = GpuInstancedBatch.upload(pineMesh, packed.toFloatArray())
+        }
+    }
+
+    private fun buildGridBuffer(halfSize: Float, step: Float) {
+        releaseLineBuffer(gridVao, gridVbo)
         val count = ((halfSize * 2f) / step).toInt().coerceIn(4, 40)
         val verts = ArrayList<Float>((count + 1) * 12)
         for (i in 0..count) {
@@ -226,92 +546,58 @@ class MrfViewportRenderer(
             verts.add(halfSize); verts.add(0f); verts.add(c)
         }
         val arr = verts.toFloatArray()
-        gridBuf = ByteBuffer.allocateDirect(arr.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-            put(arr).position(0)
-        }
+        val (v, b) = uploadLineBuffer(arr)
+        gridVao = v
+        gridVbo = b
         gridVertCount = arr.size / 3
     }
 
-    private fun drawLines(buf: FloatBuffer, count: Int, r: Float, g: Float, b: Float, a: Float) {
-        GLES30.glUseProgram(lineProgram)
-        GLES30.glUniformMatrix4fv(uLineMvp, 1, false, mvpMatrix, 0)
-        GLES30.glUniform4f(uLineColor, r, g, b, a)
-        buf.position(0)
+    private fun uploadLineBuffer(data: FloatArray): Pair<Int, Int> {
+        val vaoIds = IntArray(1)
+        val vboIds = IntArray(1)
+        GLES30.glGenVertexArrays(1, vaoIds, 0)
+        GLES30.glGenBuffers(1, vboIds, 0)
+        val fb: FloatBuffer = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+            put(data).position(0)
+        }
+        GLES30.glBindVertexArray(vaoIds[0])
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vboIds[0])
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.size * 4, fb, GLES30.GL_STATIC_DRAW)
         GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 12, buf)
-        GLES30.glDrawArrays(GLES30.GL_LINES, 0, count)
-        GLES30.glDisableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 12, 0)
+        GLES30.glBindVertexArray(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        return vaoIds[0] to vboIds[0]
     }
 
-    private fun linkProgram(vs: String, fs: String): Int {
-        val v = compile(GLES30.GL_VERTEX_SHADER, vs)
-        val f = compile(GLES30.GL_FRAGMENT_SHADER, fs)
-        return GLES30.glCreateProgram().also {
-            GLES30.glAttachShader(it, v)
-            GLES30.glAttachShader(it, f)
-            GLES30.glLinkProgram(it)
-            GLES30.glDeleteShader(v)
-            GLES30.glDeleteShader(f)
-        }
+    private fun drawVaoLines(vao: Int, vertCount: Int, r: Float, g: Float, b: Float, a: Float) {
+        GLES30.glUseProgram(lineProg)
+        GLES30.glUniformMatrix4fv(uLineVp, 1, false, vpMatrix, 0)
+        GLES30.glUniform4f(uLineColor, r, g, b, a)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glDrawArrays(GLES30.GL_LINES, 0, vertCount)
+        GLES30.glBindVertexArray(0)
     }
 
-    private fun compile(type: Int, src: String): Int =
-        GLES30.glCreateShader(type).also {
-            GLES30.glShaderSource(it, src)
-            GLES30.glCompileShader(it)
+    private fun releaseLineBuffer(vao: Int, vbo: Int) {
+        if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+        if (vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
+    }
+
+    private fun createFallbackDepthTex(): Int {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+        val buf = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).apply {
+            putInt(0xFFFFFFFF.toInt()).position(0)
         }
-
-    companion object {
-        private const val MESH_VS = """
-            #version 300 es
-            layout(location=0) in vec3 aPos;
-            layout(location=1) in vec3 aNormal;
-            layout(location=2) in vec3 aColor;
-            uniform mat4 uMvp;
-            uniform mat4 uModel;
-            out vec3 vNormal;
-            out vec3 vColor;
-            void main() {
-                gl_Position = uMvp * vec4(aPos, 1.0);
-                vNormal = mat3(uModel) * aNormal;
-                vColor = aColor;
-            }
-        """
-
-        private const val MESH_FS = """
-            #version 300 es
-            precision mediump float;
-            in vec3 vNormal;
-            in vec3 vColor;
-            uniform vec3 uLightDir;
-            uniform float uAlpha;
-            out vec4 fragColor;
-            void main() {
-                vec3 n = normalize(vNormal);
-                float ndl = abs(dot(n, normalize(uLightDir)));
-                float hemi = 0.55 + 0.45 * clamp(n.y, -1.0, 1.0);
-                vec3 col = vColor * (0.34 * hemi + 0.72 * ndl);
-                fragColor = vec4(col, uAlpha);
-            }
-        """
-
-        private const val LINE_VS = """
-            #version 300 es
-            layout(location=0) in vec3 aPos;
-            uniform mat4 uMvp;
-            void main() {
-                gl_Position = uMvp * vec4(aPos, 1.0);
-            }
-        """
-
-        private const val LINE_FS = """
-            #version 300 es
-            precision mediump float;
-            uniform vec4 uColor;
-            out vec4 fragColor;
-            void main() {
-                fragColor = uColor;
-            }
-        """
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT24,
+            1, 1, 0, GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_INT, buf
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        return ids[0]
     }
 }

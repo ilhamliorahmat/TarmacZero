@@ -6,11 +6,16 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.matrix.raceforge.app.data.BuilderWorkspaceStore
+import com.matrix.raceforge.app.data.GpuPrefsStore
 import com.matrix.raceforge.app.data.SavedMrfRecord
+import com.matrix.raceforge.app.render.PendingGpuBakeRequest
 import com.matrix.raceforge.app.render.ViewportState
 import com.matrix.raceforge.core.analyzer.CpuMeshAnalyzer
 import com.matrix.raceforge.core.codec.MrfBinaryCodec
 import com.matrix.raceforge.core.converter.LegacyRecipeConverter
+import com.matrix.raceforge.core.gpu.GpuPipelineConfig
+import com.matrix.raceforge.core.gpu.GpuShadingMode
+import com.matrix.raceforge.core.gpu.GpuTelemetry
 import com.matrix.raceforge.core.importer.CpuAssetImporters
 import com.matrix.raceforge.core.model.MrfAsset
 import com.matrix.raceforge.core.model.MrfAssetKind
@@ -56,9 +61,10 @@ data class BuilderUiState(
     val texturePreset: CpuTexturePreset = CpuTexturePreset.ASPHALT,
     val importKind: MrfAssetKind = MrfAssetKind.ENV_PROP,
     val legacyFixes: List<String> = emptyList(),
-    val wireframe: Boolean = false,
-    val showGrid: Boolean = true,
-    val showSockets: Boolean = true,
+    val gpuConfig: GpuPipelineConfig = GpuPipelineConfig(),
+    val gpuTelemetry: GpuTelemetry = GpuTelemetry(),
+    val gpuDrawerExpanded: Boolean = false,
+    val lastGpuBakeLabel: String? = null,
     val busyMessage: String? = null,
     val statusBanner: String? = null,
     val errorBanner: String? = null,
@@ -68,14 +74,23 @@ data class BuilderUiState(
 
 class BuilderViewModel(application: Application) : AndroidViewModel(application) {
     private val store = BuilderWorkspaceStore(application)
+    private val gpuPrefs = GpuPrefsStore(application)
     private val _state = MutableStateFlow(BuilderUiState())
     val state: StateFlow<BuilderUiState> = _state.asStateFlow()
 
     val viewportStateRef = AtomicReference(ViewportState())
+    val bakeRequestRef = AtomicReference<PendingGpuBakeRequest?>(null)
     private var viewportRevision = 0
     private var activeJob: Job? = null
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedGpu = runCatching { gpuPrefs.load() }.getOrDefault(GpuPipelineConfig())
+            _state.update {
+                syncViewport(it.activeAsset, savedGpu, bumpRev = false)
+                it.copy(gpuConfig = savedGpu)
+            }
+        }
         refreshLibrary()
         rebuildWorld()
         synthesizeTexture(CpuTexturePreset.ASPHALT)
@@ -85,27 +100,69 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(activeTab = tab, errorBanner = null) }
     }
 
-    fun toggleWireframe() {
-        _state.update {
-            val next = !it.wireframe
-            syncViewport(it.activeAsset, next, it.showGrid, it.showSockets, bumpRev = false)
-            it.copy(wireframe = next)
-        }
+    fun toggleGpuDrawer() {
+        _state.update { it.copy(gpuDrawerExpanded = !it.gpuDrawerExpanded) }
+    }
+
+    fun setShadingMode(mode: GpuShadingMode) {
+        updateGpuConfig(_state.value.gpuConfig.copy(shadingMode = mode))
     }
 
     fun toggleGrid() {
-        _state.update {
-            val next = !it.showGrid
-            syncViewport(it.activeAsset, it.wireframe, next, it.showSockets, bumpRev = false)
-            it.copy(showGrid = next)
-        }
+        val cfg = _state.value.gpuConfig
+        updateGpuConfig(cfg.copy(showGrid = !cfg.showGrid))
     }
 
     fun toggleSockets() {
+        val cfg = _state.value.gpuConfig
+        updateGpuConfig(cfg.copy(showSockets = !cfg.showSockets))
+    }
+
+    fun toggleTelemetry() {
+        val cfg = _state.value.gpuConfig
+        updateGpuConfig(cfg.copy(showTelemetry = !cfg.showTelemetry))
+    }
+
+    fun updateGpuConfig(next: GpuPipelineConfig) {
+        val clamped = next.copy(
+            renderScale = next.renderScale.coerceIn(0.5f, 1.0f),
+            scatterInstances = next.scatterInstances.coerceIn(0, 500)
+        )
         _state.update {
-            val next = !it.showSockets
-            syncViewport(it.activeAsset, it.wireframe, it.showGrid, next, bumpRev = false)
-            it.copy(showSockets = next)
+            syncViewport(it.activeAsset, clamped, bumpRev = false)
+            it.copy(gpuConfig = clamped)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { gpuPrefs.save(clamped) }
+        }
+    }
+
+    fun onGpuTelemetry(sample: GpuTelemetry) {
+        _state.update { it.copy(gpuTelemetry = sample) }
+    }
+
+    fun requestGpuTextureBake(preset: CpuTexturePreset = _state.value.texturePreset) {
+        val res = _state.value.gpuConfig.bakeResolution
+        _state.update {
+            it.copy(
+                texturePreset = preset,
+                busyMessage = "Baking ${preset.label} ${res}x${res} PBR pair on GPU...",
+                errorBanner = null
+            )
+        }
+        bakeRequestRef.set(PendingGpuBakeRequest(preset = preset, resolution = res))
+    }
+
+    fun onGpuTextureBaked(albedo: MrfTexture, normal: MrfTexture, actualRes: Int, elapsedMs: Float) {
+        val timing = String.format("%.1f ms", elapsedMs)
+        _state.update {
+            it.copy(
+                busyMessage = null,
+                activeTexture = albedo,
+                normalPreview = normal,
+                lastGpuBakeLabel = "GPU ${actualRes}x${actualRes} ($timing)",
+                statusBanner = "Baked ${it.texturePreset.label} ${actualRes}x${actualRes} Albedo + Sobel Normal on GPU in $timing"
+            )
         }
     }
 
@@ -155,6 +212,7 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
                 texturePreset = preset,
                 activeTexture = tex,
                 normalPreview = nrm,
+                lastGpuBakeLabel = "CPU ${tex.width}x${tex.height}",
                 statusBanner = "Generated ${preset.label} ${tex.width}x${tex.height} RGBA + normal map"
             )
         }
@@ -165,12 +223,13 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalArgumentException("Unable to read selected image.")
         val name = queryDisplayName(uri) ?: "imported_tex.png"
-        val albedo = MrfTextureProcessor.decodeImageToMrfTexture(name, bytes, maxDim = 256)
+        val albedo = MrfTextureProcessor.decodeImageToMrfTexture(name, bytes, maxDim = 512)
         val normal = MrfTextureProcessor.deriveNormalMap(albedo, strength = 2.2f)
         _state.update {
             it.copy(
                 activeTexture = albedo,
                 normalPreview = normal,
+                lastGpuBakeLabel = "Import ${albedo.width}x${albedo.height}",
                 statusBanner = "Imported ${albedo.name} (${albedo.width}x${albedo.height}) on CPU"
             )
         }
@@ -331,7 +390,8 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelActiveJob() {
         activeJob?.cancel()
-        _state.update { it.copy(busyMessage = null, statusBanner = "Cancelled CPU operation") }
+        bakeRequestRef.set(null)
+        _state.update { it.copy(busyMessage = null, statusBanner = "Cancelled active operation") }
     }
 
     fun refreshLibrary() {
@@ -342,20 +402,14 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
 
     private fun publishAsset(asset: MrfAsset, report: MrfValidationReport, message: String) {
         _state.update {
-            syncViewport(asset, it.wireframe, it.showGrid, it.showSockets, bumpRev = true)
+            syncViewport(asset, it.gpuConfig, bumpRev = true)
             it.copy(activeAsset = asset, report = report, statusBanner = message, errorBanner = null)
         }
     }
 
-    private fun syncViewport(
-        asset: MrfAsset?,
-        wireframe: Boolean,
-        grid: Boolean,
-        sockets: Boolean,
-        bumpRev: Boolean
-    ) {
+    private fun syncViewport(asset: MrfAsset?, gpuConfig: GpuPipelineConfig, bumpRev: Boolean) {
         if (bumpRev) viewportRevision++
-        viewportStateRef.set(ViewportState(asset, viewportRevision, wireframe, grid, sockets))
+        viewportStateRef.set(ViewportState(asset, viewportRevision, gpuConfig))
     }
 
     private fun runCpuJob(label: String, block: suspend () -> Unit) {

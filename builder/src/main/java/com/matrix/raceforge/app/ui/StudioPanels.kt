@@ -186,7 +186,7 @@ private fun PropPanel(state: BuilderUiState, vm: BuilderViewModel) {
 
 @Composable
 private fun TexturePanel(state: BuilderUiState, vm: BuilderViewModel, onPickTextureFile: () -> Unit) {
-    StudioCard(title = "CPU Texture Lab (Albedo + Normal)") {
+    StudioCard(title = "PBR Texture Lab (GPU + CPU Albedo / Normal)") {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -205,7 +205,28 @@ private fun TexturePanel(state: BuilderUiState, vm: BuilderViewModel, onPickText
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             TexturePreviewTile(state.activeTexture, "ALBEDO")
-            TexturePreviewTile(state.normalPreview, "NORMAL (CPU)")
+            TexturePreviewTile(state.normalPreview, "NORMAL")
+        }
+        state.lastGpuBakeLabel?.let { label ->
+            Text(
+                text = "Active map: $label",
+                style = MaterialTheme.typography.labelSmall,
+                color = RacingGreen
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StudioPrimaryButton(
+                text = "Bake on GPU (${state.gpuConfig.bakeResolution})",
+                onClick = { vm.requestGpuTextureBake(state.texturePreset) },
+                testTag = "tex_gpu_bake_btn",
+                modifier = Modifier.weight(1.1f)
+            )
+            StudioSecondaryButton(
+                text = "CPU 128",
+                onClick = { vm.synthesizeTexture(state.texturePreset) },
+                testTag = "tex_cpu_bake_btn",
+                modifier = Modifier.weight(0.75f)
+            )
         }
         StudioSecondaryButton("Import Image (.png / .jpg)", onPickTextureFile, "tex_import_btn", Modifier.fillMaxWidth())
     }
@@ -332,3 +353,125 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = FlameOrange,
     unfocusedLabelColor = SlateMuted
 )
+
+@Composable
+fun GpuPipelineDrawerCard(
+    state: BuilderUiState,
+    vm: BuilderViewModel
+) {
+    val cfg = state.gpuConfig
+    val caps = state.gpuTelemetry.capabilities
+    StudioCard(title = "GPU Pipeline (${caps.rendererName})") {
+        Text(
+            text = "Tier: ${caps.tierLabel}  MaxTex: ${caps.maxTextureSize}  MaxMSAA: ${caps.maxMsaaSamples}x  FloatHDR: ${if (caps.hasFloatColorBuffer) "Yes" else "8-bit fallback"}",
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMuted
+        )
+
+        Text("SHADOW MAP", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            com.matrix.raceforge.core.gpu.GpuShadowQuality.entries.forEach { q ->
+                StudioChip(
+                    label = q.label,
+                    selected = cfg.shadowQuality == q,
+                    onClick = { vm.updateGpuConfig(cfg.copy(shadowQuality = q)) },
+                    testTag = "gpu_shadow_${q.name.lowercase()}"
+                )
+            }
+        }
+
+        Text("MSAA ANTIALIASING", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            com.matrix.raceforge.core.gpu.GpuMsaaOption.entries.forEach { m ->
+                StudioChip(
+                    label = m.label,
+                    selected = cfg.msaa == m,
+                    onClick = { vm.updateGpuConfig(cfg.copy(msaa = m)) },
+                    testTag = "gpu_msaa_${m.name.lowercase()}"
+                )
+            }
+        }
+
+        Text("GPU TEXTURE BAKE RES", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(256, 512, 1024).forEach { res ->
+                StudioChip(
+                    label = "${res}px",
+                    selected = cfg.bakeResolution == res,
+                    onClick = { vm.updateGpuConfig(cfg.copy(bakeResolution = res)) },
+                    testTag = "gpu_bake_$res"
+                )
+            }
+        }
+
+        StudioSliderRow(
+            label = "Render Scale",
+            valueText = "${(cfg.renderScale * 100).toInt()}%",
+            value = cfg.renderScale,
+            range = 0.5f..1.0f,
+            onValueChange = { vm.updateGpuConfig(cfg.copy(renderScale = it)) }
+        )
+
+        StudioSliderRow(
+            label = "Instanced Scatter Props",
+            valueText = "${cfg.scatterInstances} trees",
+            value = cfg.scatterInstances.toFloat(),
+            range = 0f..500f,
+            onValueChange = { vm.updateGpuConfig(cfg.copy(scatterInstances = it.toInt())) }
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("HDR Bloom + ACES", style = MaterialTheme.typography.bodyMedium, color = AsphaltWhite)
+            Switch(
+                checked = cfg.bloomEnabled,
+                onCheckedChange = { vm.updateGpuConfig(cfg.copy(bloomEnabled = it)) },
+                colors = SwitchDefaults.colors(checkedTrackColor = FlameOrange),
+                modifier = Modifier.testTag("gpu_bloom_switch")
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("GLES 3.1 Compute Normals", style = MaterialTheme.typography.bodyMedium, color = AsphaltWhite)
+                Text(
+                    text = if (caps.hasGles31Compute) "Parallel SSBO dispatch enabled" else "Auto-fallback (device reports GLES 3.0)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted
+                )
+            }
+            Switch(
+                checked = cfg.preferCompute,
+                onCheckedChange = { vm.updateGpuConfig(cfg.copy(preferCompute = it)) },
+                colors = SwitchDefaults.colors(checkedTrackColor = FlameOrange),
+                modifier = Modifier.testTag("gpu_compute_switch")
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            StudioChip("Grid", cfg.showGrid, { vm.toggleGrid() }, "gpu_toggle_grid")
+            StudioChip("Sockets", cfg.showSockets, { vm.toggleSockets() }, "gpu_toggle_sockets")
+            StudioChip("Telemetry", cfg.showTelemetry, { vm.toggleTelemetry() }, "gpu_toggle_telemetry")
+        }
+    }
+}
+

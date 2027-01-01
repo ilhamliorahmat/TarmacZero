@@ -35,16 +35,16 @@ object MrfBinaryCodec {
     private val MAGIC_PAK = byteArrayOf('M'.code.toByte(), 'R'.code.toByte(), 'F'.code.toByte(), 'P'.code.toByte())
 
     const val FORMAT_VERSION = 1
-    const val MAX_MRF_BYTES = 48 * 1024 * 1024
-    const val MAX_PAK_BYTES = 128 * 1024 * 1024
-    const val MAX_STRING_BYTES = 64 * 1024
-    const val MAX_MESH_COUNT = 256
-    const val MAX_VERTICES_PER_MESH = 250_000
-    const val MAX_INDICES_PER_MESH = 750_000
-    const val MAX_TEXTURES = 32
+    const val MAX_MRF_BYTES = 96 * 1024 * 1024
+    const val MAX_PAK_BYTES = 256 * 1024 * 1024
+    const val MAX_STRING_BYTES = 128 * 1024
+    const val MAX_MESH_COUNT = 512
+    const val MAX_VERTICES_PER_MESH = 600_000
+    const val MAX_INDICES_PER_MESH = 1_800_000
+    const val MAX_TEXTURES = 64
     const val MAX_TEXTURE_DIM = 1024
     const val MAX_HEIGHTFIELD_SIDE = 513
-    const val MAX_PAK_ENTRIES = 128
+    const val MAX_PAK_ENTRIES = 256
 
     fun encodeAsset(asset: MrfAsset): ByteArray {
         val bodyOut = ByteArrayOutputStream()

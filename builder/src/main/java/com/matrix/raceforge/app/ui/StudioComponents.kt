@@ -266,3 +266,64 @@ fun TexturePreviewTile(texture: MrfTexture?, label: String, modifier: Modifier =
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = SlateMuted, maxLines = 1)
     }
 }
+
+@Composable
+fun GpuTelemetryPill(
+    telemetry: com.matrix.raceforge.core.gpu.GpuTelemetry,
+    modifier: Modifier = Modifier
+) {
+    val caps = telemetry.capabilities
+    val fpsColor = when {
+        telemetry.fps >= 50 -> RacingGreen
+        telemetry.fps >= 30 -> AmberGold
+        else -> DangerRed
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(TarmacDeep.copy(alpha = 0.84f))
+            .border(1.dp, TarmacBorder, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = caps.tierLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (caps.hasGles31Compute) InfoCyan else AmberGold,
+                maxLines = 1
+            )
+            Text(
+                text = if (telemetry.fps > 0) "${telemetry.fps} FPS (${String.format("%.1f", telemetry.frameTimeMs)} ms)" else "-- FPS",
+                style = MaterialTheme.typography.labelSmall,
+                color = fpsColor,
+                maxLines = 1
+            )
+        }
+        Text(
+            text = "DC ${telemetry.drawCalls}  Tris ${telemetry.triangles}  Inst ${telemetry.instances}  VRAM ${telemetry.vramMbText}",
+            style = MaterialTheme.typography.labelSmall,
+            color = AsphaltWhite,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        val shadText = if (telemetry.shadowRes > 0) "${telemetry.shadowRes}px" else "Off"
+        val msaaText = if (telemetry.activeMsaa > 0) "${telemetry.activeMsaa}x" else "Off"
+        val computeText = if (telemetry.computeActive) {
+            "CS ${String.format("%.2f", telemetry.computeDispatchMs)} ms"
+        } else {
+            "CS off"
+        }
+        Text(
+            text = "Shad $shadText  MSAA $msaaText  ${telemetry.renderWidthPx}x${telemetry.renderHeightPx}  $computeText",
+            style = MaterialTheme.typography.labelSmall,
+            color = SlateMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+

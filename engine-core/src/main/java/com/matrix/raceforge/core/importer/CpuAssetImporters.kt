@@ -17,8 +17,8 @@ class CpuImportException(message: String) : IllegalArgumentException(message)
  */
 object CpuAssetImporters {
 
-    const val MAX_IMPORT_BYTES = 32 * 1024 * 1024
-    const val MAX_IMPORT_TRIANGLES = 180_000
+    const val MAX_IMPORT_BYTES = 64 * 1024 * 1024
+    const val MAX_IMPORT_TRIANGLES = 500_000
 
     fun importByExtension(
         filename: String,
