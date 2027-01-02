@@ -112,6 +112,7 @@ class GameEngine(context: Context) {
 
     @Volatile private var activeMatrixWorld: MrfAsset = matrixAssetStore.starterWorld
     @Volatile private var activeMatrixVehicle: MrfAsset = matrixAssetStore.starterVehicle
+    @Volatile private var activeMatrixProps: Map<String, MrfAsset> = matrixAssetStore.starterProps
     @Volatile private var matrixRevision: Int = 1
 
     @Volatile private var loadedAssetSnapshot: LoadedAssetSnapshot = LoadedAssetSnapshot.EMPTY
@@ -1118,6 +1119,7 @@ class GameEngine(context: Context) {
         val list = matrixAssetStore.listInstalled()
         activeMatrixWorld = matrixAssetStore.loadActiveWorld()
         activeMatrixVehicle = matrixAssetStore.loadActiveVehicle()
+        activeMatrixProps = matrixAssetStore.loadPropLibrary()
         matrixRevision++
         _installedMatrixItems.value = list
         publishRenderSnapshot()
@@ -1390,6 +1392,7 @@ class GameEngine(context: Context) {
             engineMode = p.effectiveEngineMode,
             matrixWorld = activeMatrixWorld,
             matrixVehicle = activeMatrixVehicle,
+            matrixProps = activeMatrixProps,
             matrixRevision = matrixRevision
         )
     }

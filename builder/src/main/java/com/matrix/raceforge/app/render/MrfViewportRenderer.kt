@@ -25,6 +25,7 @@ import com.matrix.raceforge.core.model.MrfTexture
 import com.matrix.raceforge.core.model.SURFACE_FLAG_OFFROAD
 import com.matrix.raceforge.core.world.CpuTexturePreset
 import com.matrix.raceforge.core.world.MrfBuilders
+import com.matrix.raceforge.core.world.MrfPropPlacementCodec
 import com.matrix.raceforge.core.world.PropArchetype
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -40,7 +41,16 @@ import kotlin.random.Random
 data class ViewportState(
     val asset: MrfAsset? = null,
     val revision: Int = 0,
-    val gpuConfig: GpuPipelineConfig = GpuPipelineConfig()
+    val gpuConfig: GpuPipelineConfig = GpuPipelineConfig(),
+    val propLibrary: Map<String, MrfAsset> = emptyMap(),
+    val propLibraryRevision: Int = 0
+)
+
+private data class PlacedPropBatch(
+    val batch: GpuInstancedBatch,
+    val roughness: Float,
+    val metallic: Float,
+    val emissive: Float
 )
 
 data class PendingGpuBakeRequest(
@@ -108,9 +118,10 @@ class MrfViewportRenderer(
 
     private var assetMeshes = mutableListOf<GpuResidentMesh>()
     private var assetTextures = mutableListOf<GpuTexture2D>()
-    private var scatterBatch: GpuInstancedBatch? = null
+    private var placedBatches = mutableListOf<PlacedPropBatch>()
     private var lastScatterCount = -1
     private var lastUploadedRev = -1
+    private var lastPropLibRev = -1
     private var lastActiveAsset: MrfAsset? = null
     private var lastComputeMs = 0f
 
@@ -187,11 +198,12 @@ class MrfViewportRenderer(
 
         assetMeshes.clear()
         assetTextures.clear()
-        scatterBatch = null
+        placedBatches.clear()
         gridVao = 0; gridVbo = 0; gridVertCount = 0
         socketVao = 0; socketVbo = 0; socketVertCount = 0
         buildGridBuffer(halfSize = 14f, step = 1f)
         lastUploadedRev = -1
+        lastPropLibRev = -1
         lastScatterCount = -1
         lastFrameNanos = 0L
     }
@@ -229,13 +241,16 @@ class MrfViewportRenderer(
             lastScatterCount = -1
         }
 
-        if (asset != null && asset.kind == MrfAssetKind.WORLD_MAP && cfg.scatterInstances != lastScatterCount) {
-            rebuildScatterBatch(asset, cfg.scatterInstances)
+        val needPropsRebuild = asset != null && asset.kind == MrfAssetKind.WORLD_MAP && (
+            state.propLibraryRevision != lastPropLibRev || cfg.scatterInstances != lastScatterCount
+        )
+        if (needPropsRebuild) {
+            rebuildPlacedProps(asset, state.propLibrary, cfg.scatterInstances)
             lastScatterCount = cfg.scatterInstances
+            lastPropLibRev = state.propLibraryRevision
         } else if (asset == null || asset.kind != MrfAssetKind.WORLD_MAP) {
-            if (scatterBatch != null) {
-                scatterBatch?.release()
-                scatterBatch = null
+            if (placedBatches.isNotEmpty()) {
+                releasePlacedBatches()
                 lastScatterCount = 0
             }
         }
@@ -263,10 +278,10 @@ class MrfViewportRenderer(
 
         var drawCalls = 0
         var triangles = 0
-        val instanceCount = scatterBatch?.instanceCount ?: 0
+        val instanceCount = placedBatches.sumOf { it.batch.instanceCount }
 
         // Pass 1: Depth shadow map
-        if (shadowRes > 0 && (assetMeshes.isNotEmpty() || scatterBatch != null)) {
+        if (shadowRes > 0 && (assetMeshes.isNotEmpty() || placedBatches.isNotEmpty())) {
             shadowPass.updateLightMatrix(0f, camTargetY, 0f, lightX, lightY, lightZ, sceneRadius)
             shadowPass.beginPass()
             GLES30.glUseProgram(shadowProg)
@@ -277,10 +292,12 @@ class MrfViewportRenderer(
                 gm.draw()
                 drawCalls++
             }
-            scatterBatch?.let { batch ->
+            if (placedBatches.isNotEmpty()) {
                 GLES30.glUniform1i(uShadInstanced, 1)
-                batch.drawInstanced()
-                drawCalls++
+                for (pb in placedBatches) {
+                    pb.batch.drawInstanced()
+                    drawCalls++
+                }
             }
             shadowPass.endPass()
         }
@@ -320,7 +337,7 @@ class MrfViewportRenderer(
             drawCalls++
         }
 
-        if (assetMeshes.isNotEmpty() || scatterBatch != null) {
+        if (assetMeshes.isNotEmpty() || placedBatches.isNotEmpty()) {
             GLES30.glUseProgram(pbrProg)
             GLES30.glUniformMatrix4fv(uPbrModel, 1, false, modelMatrix, 0)
             GLES30.glUniform1i(uPbrAlbedo, 0)
@@ -356,18 +373,20 @@ class MrfViewportRenderer(
                 triangles += gm.triangleCount
             }
 
-            // Hardware instanced scatter batch (single draw call for up to 500 props!)
-            scatterBatch?.let { batch ->
+            // Hardware-instanced separated prop batches (one draw call per prop mesh archetype)
+            if (placedBatches.isNotEmpty()) {
                 fallbackWhiteTex?.bind(0)
                 fallbackNormalTex?.bind(1)
                 GLES30.glUniform1i(uPbrUseTex, 0)
                 GLES30.glUniform1i(uPbrInstanced, 1)
-                GLES30.glUniform1f(uPbrRough, 0.78f)
-                GLES30.glUniform1f(uPbrMetal, 0.02f)
-                GLES30.glUniform1f(uPbrEmissive, 0f)
-                batch.drawInstanced()
-                drawCalls++
-                triangles += batch.totalTriangles
+                for (pb in placedBatches) {
+                    GLES30.glUniform1f(uPbrRough, pb.roughness)
+                    GLES30.glUniform1f(uPbrMetal, pb.metallic)
+                    GLES30.glUniform1f(uPbrEmissive, pb.emissive)
+                    pb.batch.drawInstanced()
+                    drawCalls++
+                    triangles += pb.batch.totalTriangles
+                }
             }
         }
 
@@ -411,7 +430,7 @@ class MrfViewportRenderer(
             fpsFrames = 0
             val meshVram = assetMeshes.sumOf { it.vramBytes }
             val texVram = assetTextures.sumOf { it.vramBytes }
-            val scatterVram = scatterBatch?.instanceVramBytes ?: 0L
+            val scatterVram = placedBatches.sumOf { it.batch.instanceVramBytes }
             val shadowVram = if (shadowRes > 0) shadowRes.toLong() * shadowRes.toLong() * 4L else 0L
             onTelemetry(
                 GpuTelemetry(
@@ -495,11 +514,53 @@ class MrfViewportRenderer(
         }
     }
 
-    private fun rebuildScatterBatch(worldAsset: MrfAsset, targetCount: Int) {
-        scatterBatch?.release()
-        scatterBatch = null
+    private fun releasePlacedBatches() {
+        placedBatches.forEach { it.batch.release() }
+        placedBatches.clear()
+    }
+
+    private fun rebuildPlacedProps(
+        worldAsset: MrfAsset,
+        propLibrary: Map<String, MrfAsset>,
+        fallbackTargetCount: Int
+    ) {
+        releasePlacedBatches()
+        val placements = MrfPropPlacementCodec.decode(worldAsset.metadataJson)
+        if (placements.isNotEmpty()) {
+            val resolved = MrfPropPlacementCodec.resolve(placements, propLibrary)
+            for (group in resolved.resolved) {
+                val packed = FloatArray(group.placements.size * GpuInstancedBatch.FLOATS_PER_INSTANCE)
+                var ptr = 0
+                for (p in group.placements) {
+                    packed[ptr++] = p.x
+                    packed[ptr++] = p.y
+                    packed[ptr++] = p.z
+                    packed[ptr++] = p.scale
+                    packed[ptr++] = Math.toRadians(p.yawDeg.toDouble()).toFloat()
+                    packed[ptr++] = p.tintR
+                    packed[ptr++] = p.tintG
+                    packed[ptr++] = p.tintB
+                }
+                val materials = group.asset.materials
+                for (mesh in group.asset.meshes) {
+                    val mat = materials.getOrNull(mesh.materialIndex)
+                    val batch = GpuInstancedBatch.upload(mesh, packed) ?: continue
+                    placedBatches.add(
+                        PlacedPropBatch(
+                            batch = batch,
+                            roughness = mat?.roughness ?: 0.78f,
+                            metallic = mat?.metallic ?: 0.04f,
+                            emissive = mat?.emissiveStrength ?: 0f
+                        )
+                    )
+                }
+            }
+            return
+        }
+
+        // Legacy fallback for worlds without propPlacements metadata.
         val hf = worldAsset.heightfield ?: return
-        val count = targetCount.coerceIn(0, 500)
+        val count = fallbackTargetCount.coerceIn(0, 500)
         if (count <= 0) return
 
         val pineMesh = MrfBuilders.buildProp(
@@ -530,7 +591,9 @@ class MrfViewportRenderer(
             placed++
         }
         if (placed > 0) {
-            scatterBatch = GpuInstancedBatch.upload(pineMesh, packed.toFloatArray())
+            GpuInstancedBatch.upload(pineMesh, packed.toFloatArray())?.let { batch ->
+                placedBatches.add(PlacedPropBatch(batch, roughness = 0.80f, metallic = 0.02f, emissive = 0f))
+            }
         }
     }
 

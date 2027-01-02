@@ -658,6 +658,7 @@ data class RenderSnapshot(
     val engineMode: EngineMode = EngineMode.MATRIX_ENGINE,
     val matrixWorld: MrfAsset? = null,
     val matrixVehicle: MrfAsset? = null,
+    val matrixProps: Map<String, MrfAsset> = emptyMap(),
     val matrixRevision: Int = 0
 )
 

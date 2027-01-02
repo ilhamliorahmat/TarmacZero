@@ -18,7 +18,9 @@ import com.matrix.raceforge.core.gpu.GpuTexture2D
 import com.matrix.raceforge.core.model.MrfAsset
 import com.matrix.raceforge.core.model.MrfSocketKind
 import com.matrix.raceforge.core.model.SURFACE_FLAG_OFFROAD
+import com.matrix.raceforge.core.world.HighlandMrfBuilder
 import com.matrix.raceforge.core.world.MrfBuilders
+import com.matrix.raceforge.core.world.MrfPropPlacementCodec
 import com.matrix.raceforge.core.world.PropArchetype
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -74,10 +76,17 @@ class MatrixEngineRenderer {
     private var worldTextures = mutableListOf<GpuTexture2D>()
     private var vehicleMeshes = mutableListOf<GpuResidentMesh>()
     private var vehicleTextures = mutableListOf<GpuTexture2D>()
-    private var scatterBatch: GpuInstancedBatch? = null
+    private var placedBatches = mutableListOf<PlacedPropBatch>()
     private var activeWorldAsset: MrfAsset? = null
     private var activeVehicleAsset: MrfAsset? = null
     private var initialized = false
+
+    private data class PlacedPropBatch(
+        val batch: GpuInstancedBatch,
+        val roughness: Float,
+        val metallic: Float,
+        val emissive: Float
+    )
 
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -131,7 +140,7 @@ class MatrixEngineRenderer {
         worldTextures.clear()
         vehicleMeshes.clear()
         vehicleTextures.clear()
-        scatterBatch = null
+        placedBatches.clear()
         activeWorldAsset = null
         activeVehicleAsset = null
         worldRevUploaded = -1
@@ -147,10 +156,10 @@ class MatrixEngineRenderer {
 
         if (snapshot.matrixRevision != worldRevUploaded || activeWorldAsset !== worldAsset) {
             releaseAsset(worldMeshes, worldTextures)
-            scatterBatch?.release()
-            scatterBatch = null
+            releasePlacedBatches()
             uploadAsset(worldAsset, worldMeshes, worldTextures)
-            scatterBatch = buildRoadsideScatter(worldAsset, targetCount = 160)
+            val propLib = snapshot.matrixProps.ifEmpty { HighlandMrfBuilder.buildHighlandProps() }
+            buildPlacedProps(worldAsset, propLib, fallbackCount = 160)
             activeWorldAsset = worldAsset
             worldRevUploaded = snapshot.matrixRevision
         }
@@ -247,9 +256,11 @@ class MatrixEngineRenderer {
             GLES30.glUniform1i(uShadInstanced, 0)
             for (gm in worldMeshes) gm.draw()
 
-            scatterBatch?.let { batch ->
+            if (placedBatches.isNotEmpty()) {
                 GLES30.glUniform1i(uShadInstanced, 1)
-                batch.drawInstanced()
+                for (pb in placedBatches) {
+                    pb.batch.drawInstanced()
+                }
             }
 
             GLES30.glUniform1i(uShadInstanced, 0)
@@ -304,16 +315,18 @@ class MatrixEngineRenderer {
         GLES30.glUniform3f(uPbrTint, 1f, 1f, 1f)
         drawAssetMeshes(worldAsset, worldMeshes, worldTextures, defaultRough = 0.72f, defaultMetal = 0.04f)
 
-        // Instanced roadside pine scatter
-        scatterBatch?.let { batch ->
+        // Hardware-instanced separated prop archetypes
+        if (placedBatches.isNotEmpty()) {
             fallbackWhiteTex?.bind(0)
             fallbackNormalTex?.bind(1)
             GLES30.glUniform1i(uPbrUseTex, 0)
             GLES30.glUniform1i(uPbrInstanced, 1)
-            GLES30.glUniform1f(uPbrRough, 0.80f)
-            GLES30.glUniform1f(uPbrMetal, 0.02f)
-            GLES30.glUniform1f(uPbrEmissive, 0f)
-            batch.drawInstanced()
+            for (pb in placedBatches) {
+                GLES30.glUniform1f(uPbrRough, pb.roughness)
+                GLES30.glUniform1f(uPbrMetal, pb.metallic)
+                GLES30.glUniform1f(uPbrEmissive, pb.emissive)
+                pb.batch.drawInstanced()
+            }
         }
 
         // Heightfield-grounded .mrf vehicles
@@ -425,23 +438,66 @@ class MatrixEngineRenderer {
         textures.clear()
     }
 
-    private fun buildRoadsideScatter(worldAsset: MrfAsset, targetCount: Int): GpuInstancedBatch? {
-        val hf = worldAsset.heightfield ?: return null
+    private fun releasePlacedBatches() {
+        placedBatches.forEach { it.batch.release() }
+        placedBatches.clear()
+    }
+
+    private fun buildPlacedProps(
+        worldAsset: MrfAsset,
+        propLibrary: Map<String, MrfAsset>,
+        fallbackCount: Int
+    ) {
+        val placements = MrfPropPlacementCodec.decode(worldAsset.metadataJson)
+        if (placements.isNotEmpty()) {
+            val resolved = MrfPropPlacementCodec.resolve(placements, propLibrary)
+            for (group in resolved.resolved) {
+                val packed = FloatArray(group.placements.size * GpuInstancedBatch.FLOATS_PER_INSTANCE)
+                var ptr = 0
+                for (p in group.placements) {
+                    packed[ptr++] = p.x
+                    packed[ptr++] = p.y
+                    packed[ptr++] = p.z
+                    packed[ptr++] = p.scale
+                    packed[ptr++] = Math.toRadians(p.yawDeg.toDouble()).toFloat()
+                    packed[ptr++] = p.tintR
+                    packed[ptr++] = p.tintG
+                    packed[ptr++] = p.tintB
+                }
+                val materials = group.asset.materials
+                for (mesh in group.asset.meshes) {
+                    val mat = materials.getOrNull(mesh.materialIndex)
+                    val batch = GpuInstancedBatch.upload(mesh, packed) ?: continue
+                    placedBatches.add(
+                        PlacedPropBatch(
+                            batch = batch,
+                            roughness = mat?.roughness ?: 0.78f,
+                            metallic = mat?.metallic ?: 0.04f,
+                            emissive = mat?.emissiveStrength ?: 0f
+                        )
+                    )
+                }
+            }
+            return
+        }
+
+        // Legacy fallback for worlds without propPlacements metadata.
+        val hf = worldAsset.heightfield ?: return
         val pineMesh = MrfBuilders.buildProp(
             id = "tz_inst_pine",
             name = "Roadside Pine",
             archetype = PropArchetype.PINE_TREE,
             scale = 1.0f
-        ).meshes.firstOrNull() ?: return null
+        ).meshes.firstOrNull() ?: return
 
         val rng = Random(worldAsset.id.hashCode() xor 0x3C71E)
         val spanX = (hf.cols - 1) * hf.cellSize
         val spanZ = (hf.rows - 1) * hf.cellSize
         val margin = 8f
-        val packed = ArrayList<Float>(targetCount * GpuInstancedBatch.FLOATS_PER_INSTANCE)
+        val packed = ArrayList<Float>(fallbackCount * GpuInstancedBatch.FLOATS_PER_INSTANCE)
         var attempts = 0
         var placed = 0
-        while (placed < targetCount && attempts < targetCount * 12) {
+        while (placed < fallbackCount && attempts < fallbackCount * 12) {
             attempts++
             val x = hf.originX + margin + rng.nextFloat() * (spanX - margin * 2f).coerceAtLeast(10f)
             val z = hf.originZ + margin + rng.nextFloat() * (spanZ - margin * 2f).coerceAtLeast(10f)
@@ -454,7 +510,11 @@ class MatrixEngineRenderer {
             packed.add(yaw); packed.add(shade * 0.95f); packed.add(shade * 1.05f); packed.add(shade * 0.90f)
             placed++
         }
-        return if (placed > 0) GpuInstancedBatch.upload(pineMesh, packed.toFloatArray()) else null
+        if (placed > 0) {
+            GpuInstancedBatch.upload(pineMesh, packed.toFloatArray())?.let { batch ->
+                placedBatches.add(PlacedPropBatch(batch, roughness = 0.80f, metallic = 0.02f, emissive = 0f))
+            }
+        }
     }
 
     private fun createFallbackDepthTex(): Int {

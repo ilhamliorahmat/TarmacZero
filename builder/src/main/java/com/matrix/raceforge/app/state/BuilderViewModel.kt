@@ -38,7 +38,9 @@ import com.matrix.raceforge.core.modeler.MrfSceneTemplates
 import com.matrix.raceforge.core.modeler.MrfUndoHistory
 import com.matrix.raceforge.core.texture.MrfTextureProcessor
 import com.matrix.raceforge.core.world.CpuTexturePreset
+import com.matrix.raceforge.core.world.HighlandMrfBuilder
 import com.matrix.raceforge.core.world.MrfBuilders
+import com.matrix.raceforge.core.world.MrfPropPlacementCodec
 import com.matrix.raceforge.core.world.PropArchetype
 import com.matrix.raceforge.core.world.VehicleBuildParams
 import com.matrix.raceforge.core.world.WorldBuildParams
@@ -94,6 +96,8 @@ data class BuilderUiState(
     val busyMessage: String? = null,
     val statusBanner: String? = null,
     val errorBanner: String? = null,
+    val placementSummary: String? = null,
+    val missingPropIds: List<String> = emptyList(),
     val pendingExportBytes: ByteArray? = null,
     val pendingExportFilename: String? = null
 )
@@ -108,6 +112,8 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
     val viewportStateRef = AtomicReference(ViewportState())
     val bakeRequestRef = AtomicReference<PendingGpuBakeRequest?>(null)
     private var viewportRevision = 0
+    private var propLibraryRevision = 1
+    private var propLibrary: Map<String, MrfAsset> = HighlandMrfBuilder.buildHighlandProps()
     private var activeJob: Job? = null
     private var pendingSliderUndoDoc: MrfSceneDocument? = null
     private var partSeq = 10
@@ -561,6 +567,52 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         publishAsset(world, report, "Built '${world.name}' (${world.totalTriangles} tris)", ModelLoadMode.LATEST, null)
     }
 
+    fun loadHighlandWorldAndProps() = runCpuJob("Building Highland (.mrf) + separated props...") {
+        val builtInProps = HighlandMrfBuilder.buildHighlandProps()
+        val merged = LinkedHashMap<String, MrfAsset>(builtInProps)
+        merged.putAll(loadSavedPropOverrides())
+        propLibrary = merged
+        propLibraryRevision++
+
+        val world = HighlandMrfBuilder.buildHighlandWorld()
+        val report = CpuMeshAnalyzer.validate(world)
+        val placements = MrfPropPlacementCodec.decode(world.metadataJson)
+        val resolved = MrfPropPlacementCodec.resolve(placements, propLibrary)
+        val summary = "${placements.size} placements across ${resolved.resolved.size} prop IDs (zero baked props)"
+        publishAsset(
+            world,
+            report,
+            "Loaded Highland (.mrf): $summary",
+            ModelLoadMode.LATEST,
+            null
+        )
+    }
+
+    fun saveHighlandBundle() = runCpuJob("Saving Highland map + 3 separated prop .mrf files...") {
+        val builtInProps = HighlandMrfBuilder.buildHighlandProps()
+        val world = HighlandMrfBuilder.buildHighlandWorld()
+        val savedNames = LinkedHashSet<String>()
+        savedNames.add(store.saveAsset(world).filename)
+        for (prop in builtInProps.values) {
+            savedNames.add(store.saveAsset(prop).filename)
+        }
+        reloadPropLibrarySync()
+        val records = store.listRecords()
+        val report = CpuMeshAnalyzer.validate(world)
+        _state.update {
+            syncViewport(world, it.gpuConfig, bumpRev = true)
+            it.copy(
+                activeAsset = world,
+                report = report,
+                library = records,
+                selectedPackFilenames = it.selectedPackFilenames + savedNames,
+                placementSummary = computePlacementSummary(world).first,
+                missingPropIds = computePlacementSummary(world).second,
+                statusBanner = "Saved Highland map + 3 separated props (${savedNames.size} files selected for .mrf.pak)"
+            )
+        }
+    }
+
     fun updateVehicleParams(params: VehicleBuildParams) {
         _state.update { it.copy(vehicleParams = params) }
     }
@@ -680,13 +732,22 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
             _state.value.activeAsset
         } ?: throw IllegalStateException("No active asset to save.")
         val record = store.saveAsset(asset)
+        if (asset.kind == MrfAssetKind.ENV_PROP) {
+            reloadPropLibrarySync()
+        }
         val records = store.listRecords()
         _state.update {
+            if (asset.kind == MrfAssetKind.ENV_PROP) {
+                syncViewport(it.activeAsset, it.gpuConfig, bumpRev = false)
+            }
+            val (summary, missing) = computePlacementSummary(it.activeAsset)
             it.copy(
                 library = records,
                 selectedPackFilenames = it.selectedPackFilenames + record.filename,
                 activeLoadMode = ModelLoadMode.LATEST,
                 activeCompatNotice = null,
+                placementSummary = summary,
+                missingPropIds = missing,
                 statusBanner = "Saved ${record.filename} (${record.sizeBytes / 1024} KB, sha256:${record.sha256Short})"
             )
         }
@@ -707,11 +768,20 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
     fun deleteFromLibrary(record: SavedMrfRecord) {
         viewModelScope.launch(Dispatchers.IO) {
             store.delete(record.filename)
+            if (record.kind == MrfAssetKind.ENV_PROP) {
+                reloadPropLibrarySync()
+            }
             val records = store.listRecords()
             _state.update {
+                if (record.kind == MrfAssetKind.ENV_PROP) {
+                    syncViewport(it.activeAsset, it.gpuConfig, bumpRev = false)
+                }
+                val (summary, missing) = computePlacementSummary(it.activeAsset)
                 it.copy(
                     library = records,
                     selectedPackFilenames = it.selectedPackFilenames - record.filename,
+                    placementSummary = summary,
+                    missingPropIds = missing,
                     statusBanner = "Deleted ${record.filename}"
                 )
             }
@@ -808,10 +878,15 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshLibrary() {
         viewModelScope.launch(Dispatchers.IO) {
+            reloadPropLibrarySync()
             _state.update {
+                syncViewport(it.activeAsset, it.gpuConfig, bumpRev = false)
+                val (summary, missing) = computePlacementSummary(it.activeAsset)
                 it.copy(
                     library = store.listRecords(),
-                    projects = store.listProjects()
+                    projects = store.listProjects(),
+                    placementSummary = summary,
+                    missingPropIds = missing
                 )
             }
         }
@@ -824,6 +899,7 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         loadMode: ModelLoadMode,
         compatNotice: String?
     ) {
+        val (summary, missing) = computePlacementSummary(asset)
         _state.update {
             syncViewport(asset, it.gpuConfig, bumpRev = true)
             it.copy(
@@ -831,6 +907,8 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
                 activeLoadMode = loadMode,
                 activeCompatNotice = compatNotice,
                 report = report,
+                placementSummary = summary,
+                missingPropIds = missing,
                 statusBanner = message,
                 errorBanner = null
             )
@@ -839,7 +917,35 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
 
     private fun syncViewport(asset: MrfAsset?, gpuConfig: GpuPipelineConfig, bumpRev: Boolean) {
         if (bumpRev) viewportRevision++
-        viewportStateRef.set(ViewportState(asset, viewportRevision, gpuConfig))
+        viewportStateRef.set(ViewportState(asset, viewportRevision, gpuConfig, propLibrary, propLibraryRevision))
+    }
+
+    private fun reloadPropLibrarySync() {
+        val merged = LinkedHashMap<String, MrfAsset>(HighlandMrfBuilder.buildHighlandProps())
+        merged.putAll(loadSavedPropOverrides())
+        propLibrary = merged
+        propLibraryRevision++
+    }
+
+    private fun loadSavedPropOverrides(): Map<String, MrfAsset> {
+        val out = LinkedHashMap<String, MrfAsset>()
+        for (rec in store.listRecords()) {
+            if (rec.kind == MrfAssetKind.ENV_PROP) {
+                store.loadAsset(rec.filename)?.let { prop ->
+                    out[prop.id] = prop
+                }
+            }
+        }
+        return out
+    }
+
+    private fun computePlacementSummary(asset: MrfAsset?): Pair<String?, List<String>> {
+        if (asset == null || asset.kind != MrfAssetKind.WORLD_MAP) return null to emptyList()
+        val placements = MrfPropPlacementCodec.decode(asset.metadataJson)
+        if (placements.isEmpty()) return null to emptyList()
+        val res = MrfPropPlacementCodec.resolve(placements, propLibrary)
+        val summary = "${placements.size} placements across ${res.resolved.size}/${res.resolved.size + res.missingPropIds.size} prop IDs"
+        return summary to res.missingPropIds.toList()
     }
 
     private fun runCpuJob(label: String, block: suspend () -> Unit) {

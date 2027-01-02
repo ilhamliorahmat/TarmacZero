@@ -6,9 +6,9 @@ import com.matrix.raceforge.core.analyzer.CpuMeshAnalyzer
 import com.matrix.raceforge.core.codec.MrfBinaryCodec
 import com.matrix.raceforge.core.model.MrfAsset
 import com.matrix.raceforge.core.model.MrfAssetKind
+import com.matrix.raceforge.core.world.HighlandMrfBuilder
 import com.matrix.raceforge.core.world.MrfBuilders
 import com.matrix.raceforge.core.world.VehicleBuildParams
-import com.matrix.raceforge.core.world.WorldBuildParams
 import java.io.File
 
 data class InstalledMatrixItem(
@@ -31,20 +31,11 @@ class MatrixAssetStore(context: Context) {
     private val packsDir = File(appContext.filesDir, "matrix_packs").apply { mkdirs() }
 
     val starterWorld: MrfAsset by lazy {
-        MrfBuilders.buildWorld(
-            WorldBuildParams(
-                id = "matrix_starter_world",
-                name = "Matrix Circuit",
-                worldSpanM = 280f,
-                gridResolution = 56,
-                trackRadiusX = 92f,
-                trackRadiusZ = 70f,
-                roadHalfWidth = 9.5f,
-                hillHeightM = 8.0f,
-                maxSlopeDeg = 24f,
-                includeSolidBridgeRamp = true
-            )
-        )
+        HighlandMrfBuilder.buildHighlandWorld()
+    }
+
+    val starterProps: Map<String, MrfAsset> by lazy {
+        HighlandMrfBuilder.buildHighlandProps()
     }
 
     val starterVehicle: MrfAsset by lazy {
@@ -82,6 +73,17 @@ class MatrixAssetStore(context: Context) {
                 isBuiltInStarter = true
             )
         )
+        for (prop in starterProps.values) {
+            items += InstalledMatrixItem(
+                id = prop.id,
+                name = prop.name,
+                kind = prop.kind,
+                filename = "${prop.id}.mrf",
+                sizeBytes = 0L,
+                sha256Short = "builtin",
+                isBuiltInStarter = true
+            )
+        }
         val files = packsDir.listFiles { f -> f.isFile && f.name.endsWith(".mrf") } ?: emptyArray()
         for (f in files.sortedByDescending { it.lastModified() }) {
             runCatching {
@@ -156,6 +158,24 @@ class MatrixAssetStore(context: Context) {
             }
         return vehFile?.let { runCatching { MrfBinaryCodec.decodeAsset(it.readBytes()) }.getOrNull() }
             ?: starterVehicle
+    }
+
+    /**
+     * Merges built-in separated prop archetypes with any imported ENV_PROP .mrf files.
+     * Newer imported files override older or built-in props with the same id with zero map re-bake.
+     */
+    fun loadPropLibrary(): Map<String, MrfAsset> {
+        val merged = LinkedHashMap<String, MrfAsset>(starterProps)
+        val files = packsDir.listFiles { f -> f.isFile && f.name.endsWith(".mrf") } ?: emptyArray()
+        for (file in files.sortedBy { it.lastModified() }) {
+            runCatching {
+                val asset = MrfBinaryCodec.decodeAsset(file.readBytes())
+                if (asset.kind == MrfAssetKind.ENV_PROP) {
+                    merged[asset.id] = asset
+                }
+            }
+        }
+        return merged
     }
 
     fun deleteInstalled(filename: String) {

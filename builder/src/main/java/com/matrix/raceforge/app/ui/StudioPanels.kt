@@ -115,6 +115,41 @@ private fun WorldPanel(state: BuilderUiState, vm: BuilderViewModel) {
             StudioPrimaryButton("Rebuild World", { vm.rebuildWorld() }, "world_rebuild_btn", Modifier.weight(1f))
             StudioSecondaryButton("Save .mrf", { vm.saveActiveToLibrary() }, "world_save_btn", Modifier.weight(0.75f))
         }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TarmacSurfaceHigh, RoundedCornerShape(6.dp))
+                .border(1.dp, TarmacBorder, RoundedCornerShape(6.dp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("HIGHLAND (.MRF) SEPARATED MAP / PROPS", style = MaterialTheme.typography.labelSmall, color = FlameOrange)
+            Text(
+                "Terrain + 3 gravel shortcuts only. Trees, ferns, and boulders load as separate instanced .mrf assets.",
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateMuted
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioPrimaryButton("Highland (.mrf)", { vm.loadHighlandWorldAndProps() }, "world_highland_btn", Modifier.weight(1f))
+                StudioSecondaryButton("Save Bundle", { vm.saveHighlandBundle() }, "world_save_bundle_btn", Modifier.weight(0.85f))
+            }
+            state.placementSummary?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RacingGreen,
+                    modifier = Modifier.testTag("world_placement_summary")
+                )
+            }
+            if (state.missingPropIds.isNotEmpty()) {
+                Text(
+                    text = "Missing props: ${state.missingPropIds.joinToString(", ")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DangerRed,
+                    modifier = Modifier.testTag("world_missing_props")
+                )
+            }
+        }
     }
 }
 
