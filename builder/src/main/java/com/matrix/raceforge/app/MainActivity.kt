@@ -48,10 +48,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.matrix.raceforge.app.render.MrfViewportRenderer
 import com.matrix.raceforge.app.state.BuilderViewModel
 import com.matrix.raceforge.app.state.StudioTab
+import com.matrix.raceforge.app.ui.CompatModeBadge
 import com.matrix.raceforge.app.ui.GpuPipelineDrawerCard
 import com.matrix.raceforge.app.ui.GpuTelemetryPill
 import com.matrix.raceforge.app.ui.StudioActivePanel
 import com.matrix.raceforge.app.ui.StudioChip
+import com.matrix.raceforge.core.modeler.ModelLoadMode
 import com.matrix.raceforge.app.ui.theme.AmberGold
 import com.matrix.raceforge.app.ui.theme.AsphaltWhite
 import com.matrix.raceforge.app.ui.theme.DangerRed
@@ -115,6 +117,9 @@ private fun MatrixRaceforgeApp(
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importModelUri(uri)
     }
+    val projectPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importProjectJsonUri(uri)
+    }
     val texturePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importTextureUri(uri)
     }
@@ -151,11 +156,19 @@ private fun MatrixRaceforgeApp(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.app_name).uppercase(),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = FlameOrange
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_name).uppercase(),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = FlameOrange
+                    )
+                    if (state.activeLoadMode == ModelLoadMode.LEGACY) {
+                        CompatModeBadge(isLegacy = true, label = "LEGACY")
+                    }
+                }
                 Text(
                     text = state.activeAsset?.let { "${it.name} (${it.kind.label}, ${it.totalTriangles} tris)" }
                         ?: "No asset loaded",
@@ -321,6 +334,7 @@ private fun MatrixRaceforgeApp(
                         state = state,
                         vm = vm,
                         onPickModelFile = { modelPicker.launch(arrayOf("*/*")) },
+                        onPickProjectFile = { projectPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         onPickTextureFile = { texturePicker.launch(arrayOf("image/*")) },
                         onPickLegacyJson = { legacyPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         onExportSingleMrf = { vm.prepareSingleMrfExport() },

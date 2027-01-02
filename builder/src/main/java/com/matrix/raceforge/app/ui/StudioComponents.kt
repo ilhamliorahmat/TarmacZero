@@ -327,3 +327,25 @@ fun GpuTelemetryPill(
     }
 }
 
+
+@Composable
+fun CompatModeBadge(
+    isLegacy: Boolean,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (isLegacy) AmberGold else RacingGreen
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = accent,
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
+}
+
+

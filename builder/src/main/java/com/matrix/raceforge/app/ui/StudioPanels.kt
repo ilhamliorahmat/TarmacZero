@@ -42,6 +42,7 @@ fun StudioActivePanel(
     state: BuilderUiState,
     vm: BuilderViewModel,
     onPickModelFile: () -> Unit,
+    onPickProjectFile: () -> Unit,
     onPickTextureFile: () -> Unit,
     onPickLegacyJson: () -> Unit,
     onExportSingleMrf: () -> Unit,
@@ -49,6 +50,7 @@ fun StudioActivePanel(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when (state.activeTab) {
+            StudioTab.MODELER -> ModelerPanel(state, vm, onPickProjectFile)
             StudioTab.WORLD -> WorldPanel(state, vm)
             StudioTab.VEHICLE -> VehiclePanel(state, vm)
             StudioTab.PROP -> PropPanel(state, vm)
@@ -329,7 +331,13 @@ private fun ExportPanel(
                         colors = CheckboxDefaults.colors(checkedColor = FlameOrange)
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(rec.name, style = MaterialTheme.typography.bodyMedium, color = AsphaltWhite)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(rec.name, style = MaterialTheme.typography.bodyMedium, color = AsphaltWhite)
+                            CompatModeBadge(
+                                isLegacy = rec.loadMode == com.matrix.raceforge.core.modeler.ModelLoadMode.LEGACY,
+                                label = if (rec.loadMode == com.matrix.raceforge.core.modeler.ModelLoadMode.LEGACY) "LEGACY v${rec.version}" else "v${rec.version}"
+                            )
+                        }
                         Text(
                             "${rec.kind.label}  ${rec.sizeBytes / 1024} KB  ${rec.sha256Short}",
                             style = MaterialTheme.typography.labelSmall,

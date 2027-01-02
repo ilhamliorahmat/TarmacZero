@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.matrix.raceforge.app.data.BuilderWorkspaceStore
 import com.matrix.raceforge.app.data.GpuPrefsStore
 import com.matrix.raceforge.app.data.SavedMrfRecord
+import com.matrix.raceforge.app.data.SavedProjectRecord
 import com.matrix.raceforge.app.render.PendingGpuBakeRequest
 import com.matrix.raceforge.app.render.ViewportState
 import com.matrix.raceforge.core.analyzer.CpuMeshAnalyzer
@@ -19,8 +20,22 @@ import com.matrix.raceforge.core.gpu.GpuTelemetry
 import com.matrix.raceforge.core.importer.CpuAssetImporters
 import com.matrix.raceforge.core.model.MrfAsset
 import com.matrix.raceforge.core.model.MrfAssetKind
+import com.matrix.raceforge.core.model.MrfSocketKind
 import com.matrix.raceforge.core.model.MrfTexture
 import com.matrix.raceforge.core.model.MrfValidationReport
+import com.matrix.raceforge.core.model.MrfVec3
+import com.matrix.raceforge.core.modeler.ModelLoadMode
+import com.matrix.raceforge.core.modeler.MrfPartMaterial
+import com.matrix.raceforge.core.modeler.MrfPartTransform
+import com.matrix.raceforge.core.modeler.MrfPrimitiveCompiler
+import com.matrix.raceforge.core.modeler.MrfPrimitiveKind
+import com.matrix.raceforge.core.modeler.MrfProjectCodec
+import com.matrix.raceforge.core.modeler.MrfSceneDocument
+import com.matrix.raceforge.core.modeler.MrfScenePart
+import com.matrix.raceforge.core.modeler.MrfSceneSocket
+import com.matrix.raceforge.core.modeler.MrfSceneTemplate
+import com.matrix.raceforge.core.modeler.MrfSceneTemplates
+import com.matrix.raceforge.core.modeler.MrfUndoHistory
 import com.matrix.raceforge.core.texture.MrfTextureProcessor
 import com.matrix.raceforge.core.world.CpuTexturePreset
 import com.matrix.raceforge.core.world.MrfBuilders
@@ -37,6 +52,7 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 
 enum class StudioTab(val label: String) {
+    MODELER("Modeler"),
     WORLD("World"),
     VEHICLE("Vehicle"),
     PROP("Props"),
@@ -47,9 +63,19 @@ enum class StudioTab(val label: String) {
 }
 
 data class BuilderUiState(
-    val activeTab: StudioTab = StudioTab.WORLD,
+    val activeTab: StudioTab = StudioTab.MODELER,
     val activeAsset: MrfAsset? = null,
+    val activeLoadMode: ModelLoadMode = ModelLoadMode.LATEST,
+    val activeCompatNotice: String? = null,
     val report: MrfValidationReport? = null,
+    val sceneDoc: MrfSceneDocument = MrfSceneTemplates.create(MrfSceneTemplate.VEHICLE, "Custom GT-1"),
+    val selectedPartId: String? = "chassis",
+    val selectedSocketId: String? = "w_fl",
+    val newModelName: String = "",
+    val newModelTemplate: MrfSceneTemplate = MrfSceneTemplate.BLANK,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val projects: List<SavedProjectRecord> = emptyList(),
     val activeTexture: MrfTexture? = null,
     val normalPreview: MrfTexture? = null,
     val library: List<SavedMrfRecord> = emptyList(),
@@ -75,6 +101,7 @@ data class BuilderUiState(
 class BuilderViewModel(application: Application) : AndroidViewModel(application) {
     private val store = BuilderWorkspaceStore(application)
     private val gpuPrefs = GpuPrefsStore(application)
+    private val undoHistory = MrfUndoHistory<MrfSceneDocument>(maxDepth = 60)
     private val _state = MutableStateFlow(BuilderUiState())
     val state: StateFlow<BuilderUiState> = _state.asStateFlow()
 
@@ -82,6 +109,9 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
     val bakeRequestRef = AtomicReference<PendingGpuBakeRequest?>(null)
     private var viewportRevision = 0
     private var activeJob: Job? = null
+    private var pendingSliderUndoDoc: MrfSceneDocument? = null
+    private var partSeq = 10
+    private var socketSeq = 10
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -92,13 +122,365 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         refreshLibrary()
-        rebuildWorld()
+        compileAndPublishScene(_state.value.sceneDoc, "Ready: '${_state.value.sceneDoc.name}' loaded in Modeler")
         synthesizeTexture(CpuTexturePreset.ASPHALT)
     }
 
     fun selectTab(tab: StudioTab) {
         _state.update { it.copy(activeTab = tab, errorBanner = null) }
+        if (tab == StudioTab.MODELER) {
+            compileAndPublishScene(_state.value.sceneDoc, null)
+        }
     }
+
+    // ---- Kitbash Modeler actions ----
+
+    fun updateNewModelName(name: String) {
+        _state.update { it.copy(newModelName = name.take(36)) }
+    }
+
+    fun selectNewModelTemplate(template: MrfSceneTemplate) {
+        _state.update { it.copy(newModelTemplate = template) }
+    }
+
+    fun createNewModel() {
+        val st = _state.value
+        val existingIds = (st.projects.map { it.id } + st.library.map { it.id }).toSet()
+        val chosenName = st.newModelName.trim().ifBlank { "${st.newModelTemplate.label} ${st.projects.size + 1}" }
+        val doc = MrfSceneTemplates.create(st.newModelTemplate, chosenName, existingIds)
+        undoHistory.clear()
+        pendingSliderUndoDoc = null
+        val firstPart = doc.parts.firstOrNull()?.id
+        val firstSock = doc.sockets.firstOrNull()?.id
+        _state.update {
+            it.copy(
+                activeTab = StudioTab.MODELER,
+                sceneDoc = doc,
+                selectedPartId = firstPart,
+                selectedSocketId = firstSock,
+                newModelName = "",
+                activeLoadMode = ModelLoadMode.LATEST,
+                activeCompatNotice = null,
+                canUndo = false,
+                canRedo = false
+            )
+        }
+        compileAndPublishScene(doc, "Created new model '${doc.name}' (id: ${doc.id})")
+    }
+
+    fun renameActiveModel(name: String) {
+        val clean = name.take(36)
+        val cur = _state.value.sceneDoc
+        if (cur.name == clean) return
+        val next = cur.copy(name = clean)
+        _state.update { it.copy(sceneDoc = next) }
+        compileAndPublishScene(next, null)
+    }
+
+    fun setActiveModelKind(kind: MrfAssetKind) {
+        mutateScene(recordUndo = true) { it.copy(kind = kind) }
+        compileAndPublishScene(_state.value.sceneDoc, "Model type set to ${kind.label}")
+    }
+
+    fun selectPart(partId: String) {
+        _state.update { it.copy(selectedPartId = partId) }
+        compileAndPublishScene(_state.value.sceneDoc, null)
+    }
+
+    fun addPart(primitive: MrfPrimitiveKind) {
+        val newId = "part_${++partSeq}"
+        val part = MrfScenePart(
+            id = newId,
+            name = "${primitive.label} $partSeq",
+            primitive = primitive,
+            transform = MrfPartTransform(posX = 0f, posY = 0.6f, posZ = 0f, scaleX = 1.0f, scaleY = 1.0f, scaleZ = 1.0f),
+            material = MrfPartMaterial(colorArgb = 0xFF94A3B8.toInt(), roughness = 0.48f, metallic = 0.25f)
+        )
+        mutateScene(recordUndo = true, selectPartId = newId) { doc ->
+            doc.copy(parts = doc.parts + part)
+        }
+        compileAndPublishScene(_state.value.sceneDoc, "Added ${primitive.label} part")
+    }
+
+    fun duplicateSelectedPart() {
+        val st = _state.value
+        val src = st.sceneDoc.parts.firstOrNull { it.id == st.selectedPartId } ?: return
+        val newId = "part_${++partSeq}"
+        val copy = src.copy(
+            id = newId,
+            name = "${src.name} Copy",
+            transform = src.transform.copy(posY = src.transform.posY + 0.35f)
+        )
+        mutateScene(recordUndo = true, selectPartId = newId) { doc ->
+            doc.copy(parts = doc.parts + copy)
+        }
+        compileAndPublishScene(_state.value.sceneDoc, "Duplicated '${src.name}'")
+    }
+
+    fun deleteSelectedPart() {
+        val st = _state.value
+        val targetId = st.selectedPartId ?: return
+        if (st.sceneDoc.parts.size <= 1) {
+            _state.update { it.copy(errorBanner = "Keep at least one part in the model.") }
+            return
+        }
+        val remaining = st.sceneDoc.parts.filterNot { it.id == targetId }
+        mutateScene(recordUndo = true, selectPartId = remaining.firstOrNull()?.id) { doc ->
+            doc.copy(parts = remaining)
+        }
+        compileAndPublishScene(_state.value.sceneDoc, "Removed part")
+    }
+
+    fun togglePartMirrorX() {
+        val id = _state.value.selectedPartId ?: return
+        mutateScene(recordUndo = true) { doc ->
+            doc.copy(parts = doc.parts.map { if (it.id == id) it.copy(mirrorX = !it.mirrorX) else it })
+        }
+        compileAndPublishScene(_state.value.sceneDoc, "Toggled Mirror X")
+    }
+
+    fun togglePartVisibility() {
+        val id = _state.value.selectedPartId ?: return
+        mutateScene(recordUndo = true) { doc ->
+            doc.copy(parts = doc.parts.map { if (it.id == id) it.copy(visible = !it.visible) else it })
+        }
+        compileAndPublishScene(_state.value.sceneDoc, null)
+    }
+
+    fun setSelectedPartPrimitive(primitive: MrfPrimitiveKind) {
+        val id = _state.value.selectedPartId ?: return
+        mutateScene(recordUndo = true) { doc ->
+            doc.copy(parts = doc.parts.map { if (it.id == id) it.copy(primitive = primitive) else it })
+        }
+        compileAndPublishScene(_state.value.sceneDoc, "Changed shape to ${primitive.label}")
+    }
+
+    fun renameSelectedPart(name: String) {
+        val id = _state.value.selectedPartId ?: return
+        val clean = name.take(28)
+        mutateScene(recordUndo = false) { doc ->
+            doc.copy(parts = doc.parts.map { if (it.id == id) it.copy(name = clean) else it })
+        }
+    }
+
+    fun beginPartDrag() {
+        if (pendingSliderUndoDoc == null) {
+            pendingSliderUndoDoc = _state.value.sceneDoc
+        }
+    }
+
+    fun commitPartDrag() {
+        val before = pendingSliderUndoDoc
+        pendingSliderUndoDoc = null
+        if (before != null && before != _state.value.sceneDoc) {
+            undoHistory.record(before)
+            _state.update { it.copy(canUndo = undoHistory.canUndo, canRedo = undoHistory.canRedo) }
+        }
+    }
+
+    fun updateSelectedPartTransform(transform: MrfPartTransform) {
+        val id = _state.value.selectedPartId ?: return
+        beginPartDrag()
+        mutateScene(recordUndo = false) { doc ->
+            doc.copy(parts = doc.parts.map { if (it.id == id) it.copy(transform = transform) else it })
+        }
+        compileAndPublishScene(_state.value.sceneDoc, null)
+    }
+
+    fun updateSelectedPartMaterial(material: MrfPartMaterial, recordUndo: Boolean = false) {
+        val id = _state.value.selectedPartId ?: return
+        if (!recordUndo) beginPartDrag()
+        mutateScene(recordUndo = recordUndo) { doc ->
+            doc.copy(parts = doc.parts.map { if (it.id == id) it.copy(material = material) else it })
+        }
+        compileAndPublishScene(_state.value.sceneDoc, null)
+    }
+
+    fun addSocket(kind: MrfSocketKind) {
+        val newId = "sock_${++socketSeq}"
+        val s = MrfSceneSocket(
+            id = newId,
+            kind = kind,
+            label = "${kind.label} $socketSeq",
+            position = MrfVec3(0f, 0.4f, 0f)
+        )
+        mutateScene(recordUndo = true, selectSocketId = newId) { doc ->
+            doc.copy(sockets = doc.sockets + s)
+        }
+        compileAndPublishScene(_state.value.sceneDoc, "Added ${kind.label} socket")
+    }
+
+    fun selectSocket(id: String) {
+        _state.update { it.copy(selectedSocketId = id) }
+    }
+
+    fun updateSelectedSocketPosition(pos: MrfVec3) {
+        val id = _state.value.selectedSocketId ?: return
+        beginPartDrag()
+        mutateScene(recordUndo = false) { doc ->
+            doc.copy(sockets = doc.sockets.map { if (it.id == id) it.copy(position = pos) else it })
+        }
+        compileAndPublishScene(_state.value.sceneDoc, null)
+    }
+
+    fun deleteSelectedSocket() {
+        val id = _state.value.selectedSocketId ?: return
+        val remaining = _state.value.sceneDoc.sockets.filterNot { it.id == id }
+        mutateScene(recordUndo = true, selectSocketId = remaining.firstOrNull()?.id) { doc ->
+            doc.copy(sockets = remaining)
+        }
+        compileAndPublishScene(_state.value.sceneDoc, "Removed socket")
+    }
+
+    fun undoScene() {
+        val prev = undoHistory.undo(_state.value.sceneDoc) ?: return
+        val selPart = prev.parts.firstOrNull { it.id == _state.value.selectedPartId }?.id ?: prev.parts.firstOrNull()?.id
+        val selSock = prev.sockets.firstOrNull { it.id == _state.value.selectedSocketId }?.id ?: prev.sockets.firstOrNull()?.id
+        _state.update {
+            it.copy(
+                sceneDoc = prev,
+                selectedPartId = selPart,
+                selectedSocketId = selSock,
+                canUndo = undoHistory.canUndo,
+                canRedo = undoHistory.canRedo
+            )
+        }
+        compileAndPublishScene(prev, "Undid last edit")
+    }
+
+    fun redoScene() {
+        val next = undoHistory.redo(_state.value.sceneDoc) ?: return
+        val selPart = next.parts.firstOrNull { it.id == _state.value.selectedPartId }?.id ?: next.parts.firstOrNull()?.id
+        val selSock = next.sockets.firstOrNull { it.id == _state.value.selectedSocketId }?.id ?: next.sockets.firstOrNull()?.id
+        _state.update {
+            it.copy(
+                sceneDoc = next,
+                selectedPartId = selPart,
+                selectedSocketId = selSock,
+                canUndo = undoHistory.canUndo,
+                canRedo = undoHistory.canRedo
+            )
+        }
+        compileAndPublishScene(next, "Redid edit")
+    }
+
+    fun saveModelProjectAndMrf() = runCpuJob("Saving editable project + baking .mrf v1...") {
+        val doc = _state.value.sceneDoc.copy(schemaVersion = MrfSceneDocument.CURRENT_SCHEMA_VERSION)
+        val projRec = store.saveProject(doc)
+        val cleanAsset = MrfPrimitiveCompiler.compileToAsset(doc, selectedPartId = null, highlightSelected = false)
+        val mrfRec = store.saveAsset(cleanAsset)
+        val report = CpuMeshAnalyzer.validate(cleanAsset)
+        val projects = store.listProjects()
+        val library = store.listRecords()
+        _state.update {
+            it.copy(
+                sceneDoc = doc,
+                projects = projects,
+                library = library,
+                selectedPackFilenames = it.selectedPackFilenames + mrfRec.filename,
+                report = report,
+                activeLoadMode = ModelLoadMode.LATEST,
+                activeCompatNotice = null,
+                statusBanner = "Saved ${projRec.filename} + ${mrfRec.filename} (${mrfRec.sizeBytes / 1024} KB)"
+            )
+        }
+    }
+
+    fun loadProject(record: SavedProjectRecord) = runCpuJob("Opening project ${record.filename}...") {
+        val compat = store.loadProjectWithCompat(record.filename)
+            ?: throw IllegalStateException("Project file not found.")
+        val doc = compat.value
+        undoHistory.clear()
+        pendingSliderUndoDoc = null
+        _state.update {
+            it.copy(
+                activeTab = StudioTab.MODELER,
+                sceneDoc = doc,
+                selectedPartId = doc.parts.firstOrNull()?.id,
+                selectedSocketId = doc.sockets.firstOrNull()?.id,
+                activeLoadMode = compat.loadMode,
+                activeCompatNotice = compat.notice,
+                canUndo = false,
+                canRedo = false
+            )
+        }
+        val msg = compat.notice ?: "Opened project '${doc.name}' (${doc.parts.size} parts)"
+        compileAndPublishScene(doc, msg)
+    }
+
+    fun deleteProject(record: SavedProjectRecord) {
+        viewModelScope.launch(Dispatchers.IO) {
+            store.deleteProject(record.filename)
+            _state.update {
+                it.copy(
+                    projects = store.listProjects(),
+                    statusBanner = "Deleted project ${record.filename}"
+                )
+            }
+        }
+    }
+
+    fun importProjectJsonUri(uri: Uri) = runCpuJob("Opening .mrfproj.json project...") {
+        val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+            it.readBytes().toString(Charsets.UTF_8)
+        } ?: throw IllegalStateException("Unable to read project file.")
+        val compat = MrfProjectCodec.decode(text)
+        val doc = compat.value
+        undoHistory.clear()
+        _state.update {
+            it.copy(
+                activeTab = StudioTab.MODELER,
+                sceneDoc = doc,
+                selectedPartId = doc.parts.firstOrNull()?.id,
+                selectedSocketId = doc.sockets.firstOrNull()?.id,
+                activeLoadMode = compat.loadMode,
+                activeCompatNotice = compat.notice,
+                canUndo = false,
+                canRedo = false
+            )
+        }
+        compileAndPublishScene(doc, compat.notice ?: "Imported project '${doc.name}'")
+    }
+
+    private fun mutateScene(
+        recordUndo: Boolean,
+        selectPartId: String? = _state.value.selectedPartId,
+        selectSocketId: String? = _state.value.selectedSocketId,
+        transform: (MrfSceneDocument) -> MrfSceneDocument
+    ) {
+        _state.update { st ->
+            if (recordUndo) undoHistory.record(st.sceneDoc)
+            val next = transform(st.sceneDoc)
+            st.copy(
+                sceneDoc = next,
+                selectedPartId = selectPartId,
+                selectedSocketId = selectSocketId,
+                canUndo = undoHistory.canUndo,
+                canRedo = undoHistory.canRedo
+            )
+        }
+    }
+
+    private fun compileAndPublishScene(doc: MrfSceneDocument, statusMsg: String?) {
+        val selected = _state.value.selectedPartId
+        val previewAsset = MrfPrimitiveCompiler.compileToAsset(
+            doc = doc,
+            selectedPartId = selected,
+            highlightSelected = true
+        )
+        val report = CpuMeshAnalyzer.validate(previewAsset)
+        _state.update {
+            syncViewport(previewAsset, it.gpuConfig, bumpRev = true)
+            it.copy(
+                activeAsset = previewAsset,
+                report = report,
+                statusBanner = statusMsg ?: it.statusBanner,
+                errorBanner = null
+            )
+        }
+    }
+
+    // ---- GPU Pipeline actions ----
 
     fun toggleGpuDrawer() {
         _state.update { it.copy(gpuDrawerExpanded = !it.gpuDrawerExpanded) }
@@ -166,6 +548,8 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ---- Existing Parametric / Import / Legacy / Export actions ----
+
     fun updateWorldParams(params: WorldBuildParams) {
         _state.update { it.copy(worldParams = params) }
     }
@@ -174,7 +558,7 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         val params = _state.value.worldParams
         val world = MrfBuilders.buildWorld(params)
         val report = CpuMeshAnalyzer.validate(world)
-        publishAsset(world, report, "Built '${world.name}' (${world.totalTriangles} tris)")
+        publishAsset(world, report, "Built '${world.name}' (${world.totalTriangles} tris)", ModelLoadMode.LATEST, null)
     }
 
     fun updateVehicleParams(params: VehicleBuildParams) {
@@ -185,7 +569,7 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         val params = _state.value.vehicleParams
         val car = MrfBuilders.buildVehicle(params)
         val report = CpuMeshAnalyzer.validate(car)
-        publishAsset(car, report, "Built '${car.name}' with 4 grounded wheel sockets")
+        publishAsset(car, report, "Built '${car.name}' with 4 grounded wheel sockets", ModelLoadMode.LATEST, null)
     }
 
     fun updatePropSelection(archetype: PropArchetype, scale: Float) {
@@ -201,7 +585,7 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
             scale = st.propScale
         )
         val report = CpuMeshAnalyzer.validate(prop)
-        publishAsset(prop, report, "Built '${prop.name}' (${prop.totalTriangles} tris)")
+        publishAsset(prop, report, "Built '${prop.name}' (${prop.totalTriangles} tris)", ModelLoadMode.LATEST, null)
     }
 
     fun synthesizeTexture(preset: CpuTexturePreset) = runCpuJob("Synthesizing CPU texture + normal map...") {
@@ -249,21 +633,26 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         publishAsset(
             repaired.asset,
             repaired.report,
-            "CPU analyzed '$filename': ${repaired.report.stats.triangleCount} tris, ${repaired.report.stats.degenerateRemoved} degenerate removed"
+            "CPU analyzed '$filename': ${repaired.report.stats.triangleCount} tris, ${repaired.report.stats.degenerateRemoved} degenerate removed",
+            ModelLoadMode.LATEST,
+            null
         )
     }
 
-    fun importLegacyJsonUri(uri: Uri) = runCpuJob("Converting legacy maps.json to watertight .mrf...") {
+    fun importLegacyJsonUri(uri: Uri) = runCpuJob("Converting legacy maps.json in Legacy mode...") {
         val cr = getApplication<Application>().contentResolver
         val text = cr.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
             ?: throw IllegalArgumentException("Unable to read legacy JSON file.")
-        val converted = LegacyRecipeConverter.convertMapsJson(text).first()
-        val report = CpuMeshAnalyzer.validate(converted.asset)
-        _state.update { it.copy(legacyFixes = converted.fixesApplied) }
+        val compat = MrfProjectCodec.loadLegacyRecipeWithCompat(text)
+        val fixes = LegacyRecipeConverter.convertMapsJson(text).first().fixesApplied
+        val report = CpuMeshAnalyzer.validate(compat.value)
+        _state.update { it.copy(legacyFixes = fixes) }
         publishAsset(
-            converted.asset,
+            compat.value,
             report,
-            "Converted legacy '${converted.sourceId}' into '${converted.asset.name}'"
+            compat.notice ?: "Converted legacy recipe '${compat.value.name}'",
+            ModelLoadMode.LEGACY,
+            compat.notice
         )
     }
 
@@ -271,29 +660,48 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
         val sample = """
             {"schemaVersion":2,"maps":[{"id":"harbor_ref","displayName":"Harbor Ref","roadHalfWidth":9.5,"defaultSlopePct":18,"biome":"harbor","rawPts":[[0,-110],[120,-20],[60,110],[-90,80],[-110,-40]],"jump":{"launchStartT":0.45,"gapStartT":0.5,"gapEndT":0.55,"landEndT":0.6}}]}
         """.trimIndent()
-        val converted = LegacyRecipeConverter.convertMapsJson(sample).first()
-        val report = CpuMeshAnalyzer.validate(converted.asset)
-        _state.update { it.copy(legacyFixes = converted.fixesApplied) }
-        publishAsset(converted.asset, report, "Converted legacy sample with solid ramp abutment")
+        val compat = MrfProjectCodec.loadLegacyRecipeWithCompat(sample)
+        val fixes = LegacyRecipeConverter.convertMapsJson(sample).first().fixesApplied
+        val report = CpuMeshAnalyzer.validate(compat.value)
+        _state.update { it.copy(legacyFixes = fixes) }
+        publishAsset(
+            compat.value,
+            report,
+            "Converted legacy Harbor sample in Legacy mode",
+            ModelLoadMode.LEGACY,
+            compat.notice
+        )
     }
 
     fun saveActiveToLibrary() = runCpuJob("Encoding .mrf binary and saving to library...") {
-        val asset = _state.value.activeAsset ?: throw IllegalStateException("No active asset to save.")
+        val asset = if (_state.value.activeTab == StudioTab.MODELER) {
+            MrfPrimitiveCompiler.compileToAsset(_state.value.sceneDoc, selectedPartId = null, highlightSelected = false)
+        } else {
+            _state.value.activeAsset
+        } ?: throw IllegalStateException("No active asset to save.")
         val record = store.saveAsset(asset)
         val records = store.listRecords()
         _state.update {
             it.copy(
                 library = records,
                 selectedPackFilenames = it.selectedPackFilenames + record.filename,
+                activeLoadMode = ModelLoadMode.LATEST,
+                activeCompatNotice = null,
                 statusBanner = "Saved ${record.filename} (${record.sizeBytes / 1024} KB, sha256:${record.sha256Short})"
             )
         }
     }
 
     fun loadFromLibrary(record: SavedMrfRecord) = runCpuJob("Loading ${record.filename}...") {
-        val asset = store.loadAsset(record.filename) ?: throw IllegalStateException("Asset not found.")
-        val report = CpuMeshAnalyzer.validate(asset)
-        publishAsset(asset, report, "Loaded '${asset.name}' from library")
+        val compat = store.loadAssetWithCompat(record.filename) ?: throw IllegalStateException("Asset not found.")
+        val report = CpuMeshAnalyzer.validate(compat.value)
+        publishAsset(
+            compat.value,
+            report,
+            compat.notice ?: "Loaded '${compat.value.name}' from library",
+            compat.loadMode,
+            compat.notice
+        )
     }
 
     fun deleteFromLibrary(record: SavedMrfRecord) {
@@ -322,7 +730,11 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun prepareSingleMrfExport() = runCpuJob("Packing .mrf binary...") {
-        val asset = _state.value.activeAsset ?: throw IllegalStateException("No active asset.")
+        val asset = if (_state.value.activeTab == StudioTab.MODELER) {
+            MrfPrimitiveCompiler.compileToAsset(_state.value.sceneDoc, selectedPartId = null, highlightSelected = false)
+        } else {
+            _state.value.activeAsset
+        } ?: throw IllegalStateException("No active asset.")
         val bytes = MrfBinaryCodec.encodeAsset(asset)
         val safeName = asset.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "asset" } + ".mrf"
         _state.update {
@@ -396,14 +808,32 @@ class BuilderViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshLibrary() {
         viewModelScope.launch(Dispatchers.IO) {
-            _state.update { it.copy(library = store.listRecords()) }
+            _state.update {
+                it.copy(
+                    library = store.listRecords(),
+                    projects = store.listProjects()
+                )
+            }
         }
     }
 
-    private fun publishAsset(asset: MrfAsset, report: MrfValidationReport, message: String) {
+    private fun publishAsset(
+        asset: MrfAsset,
+        report: MrfValidationReport,
+        message: String,
+        loadMode: ModelLoadMode,
+        compatNotice: String?
+    ) {
         _state.update {
             syncViewport(asset, it.gpuConfig, bumpRev = true)
-            it.copy(activeAsset = asset, report = report, statusBanner = message, errorBanner = null)
+            it.copy(
+                activeAsset = asset,
+                activeLoadMode = loadMode,
+                activeCompatNotice = compatNotice,
+                report = report,
+                statusBanner = message,
+                errorBanner = null
+            )
         }
     }
 
